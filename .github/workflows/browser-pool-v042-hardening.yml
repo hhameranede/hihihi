@@ -38,7 +38,7 @@ jobs:
           cp patches/v0.42.0/src/remote-anchor-service.mjs review/src/
           cp patches/v0.42.0/scripts/remote-anchor-service.mjs review/scripts/
           cp patches/v0.42.0/test/anchor-host-evidence-validator.test.mjs review/test/
-          cp patches/v0.42.0/test/remote-anchor-service.test.mjs review/test/
+          cp patches/v0.42.0/test/remote-anchor-private-bind.test.mjs review/test/
           cat patches/v0.42.0/README-HARDENING-ADDENDUM.md >> review/README.md
           cat patches/v0.42.0/DISASTER-RECOVERY-HARDENING-ADDENDUM.md >> review/DISASTER-RECOVERY.md
           test -f review/package-lock.json

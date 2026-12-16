@@ -7,6 +7,13 @@ on:
       - "browser-pool-control-plane-v0.41.0.zip"
       - ".github/workflows/browser-pool-v041-review.yml"
 
+  push:
+    branches: [main]
+    paths:
+      - "browser-pool-control-plane-v0.41.0.zip"
+      - ".github/workflows/browser-pool-v041-review.yml"
+
+  workflow_dispatch:
 permissions:
   contents: read
 

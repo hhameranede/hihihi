@@ -106,9 +106,11 @@ export function createRemoteAnchorService({
   const loopbackBinding = LOOPBACK_HOSTS.has(host);
   if (loopbackBinding) {
     if (privateNetworkAcknowledged !== false || !Array.isArray(allowedPeerAddresses) || allowedPeerAddresses.length !== 0) throw new TypeError('loopback binding must not specify private-network acknowledgement or peer allowlists');
-  } else if (!isPrivateIpAddress(host) || privateNetworkAcknowledged !== true || !Array.isArray(allowedPeerAddresses)
+  } else if (!isPrivateIpAddress(host)) {
+    throw new TypeError('host must remain loopback or use a specific RFC1918/ULA private address; wildcard and public binds are unsupported');
+  } else if (privateNetworkAcknowledged !== true || !Array.isArray(allowedPeerAddresses)
     || allowedPeerAddresses.length < 1 || allowedPeerAddresses.length > 64 || allowedPeerAddresses.some((address) => !isPrivateIpAddress(address))) {
-    throw new TypeError('private binding requires an explicit acknowledgement and 1..64 exact RFC1918/ULA peer addresses; wildcard and public binds are unsupported');
+    throw new TypeError('private binding requires an explicit acknowledgement and 1..64 exact RFC1918/ULA peer addresses');
   }
   const allowedPeers = new Set(allowedPeerAddresses.map(normalizeIpAddress));
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new TypeError('port must be 0..65535');

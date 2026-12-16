@@ -69,7 +69,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for file in src/anchor-host-evidence-validator.mjs src/anchor-host-preflight.mjs src/remote-anchor-service.mjs src/http-server.mjs src/s3-backup-adapter.mjs src/anchor-database-backup.mjs src/backup-retention.mjs src/https-generation-anchor.mjs test/anchor-host-evidence-validator.test.mjs test/remote-anchor-service.test.mjs test/s3-backup-adapter.test.mjs; do
+          for file in src/anchor-host-evidence-validator.mjs src/anchor-host-preflight.mjs src/remote-anchor-service.mjs src/http-server.mjs src/s3-backup-adapter.mjs src/anchor-database-backup.mjs src/backup-retention.mjs src/https-generation-anchor.mjs src/s3-version-retention.mjs src/backup-storage-adapter.mjs src/anchor-multi-host-dr.mjs src/remote-recovery-acceptance.mjs scripts/remote-anchor-service.mjs scripts/anchor-host-evidence-validator.mjs README.md DISASTER-RECOVERY.md test/anchor-host-evidence-validator.test.mjs test/remote-anchor-service.test.mjs test/s3-backup-adapter.test.mjs test/s3-version-retention.test.mjs; do
             echo "===== SOURCE: $file ====="
             cat "$file"
             echo "===== END SOURCE: $file ====="

@@ -64,6 +64,17 @@ jobs:
             echo "No test:endurance script defined; skipped."
           fi
 
+      - name: Emit security-critical source for independent review
+        working-directory: review
+        shell: bash
+        run: |
+          set -euo pipefail
+          for file in src/anchor-host-evidence-validator.mjs src/remote-anchor-service.mjs src/http-server.mjs src/s3-backup-adapter.mjs src/anchor-database-backup.mjs src/backup-retention.mjs src/https-generation-anchor.mjs; do
+            echo "===== SOURCE: $file ====="
+            cat "$file"
+            echo "===== END SOURCE: $file ====="
+          done
+
       - name: Check JavaScript module syntax
         working-directory: review
         shell: bash
@@ -82,7 +93,7 @@ jobs:
           {
             echo "## Browser Pool v0.41.0 archive review"
             echo ""
-            echo "- GitHub blob SHA-1: `6b470800d1a521742854b9f9c12bb7a3aaf96e4d`"
-            echo "- SHA-256: see `archive-sha256.txt` in the job log"
-            echo "- No deployment, secrets, permissions, DNS, or external hosts are used."
+            printf '%s\n' '- GitHub blob SHA-1: 6b470800d1a521742854b9f9c12bb7a3aaf96e4d'
+            printf '%s\n' '- SHA-256 is printed in the archive verification step.'
+            printf '%s\n' '- No deployment, secrets, permissions, DNS, or external hosts are used.'
           } >> "$GITHUB_STEP_SUMMARY"

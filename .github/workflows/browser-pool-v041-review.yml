@@ -1,0 +1,86 @@
+name: Browser Pool v0.41.0 archive review
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "browser-pool-control-plane-v0.41.0.zip"
+      - ".github/workflows/browser-pool-v041-review.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  review-archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout review branch
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Verify archive checksum and extract safely
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "532859583934b5556020bfeb30afbeee78752fadb0fc66470561de514fa185  browser-pool-control-plane-v0.41.0.zip" > expected.sha256
+          sha256sum -c expected.sha256
+          mkdir -p review
+          unzip -q browser-pool-control-plane-v0.41.0.zip -d review
+          test -f review/package.json
+          test -f review/package-lock.json
+          echo "Archive entries: $(find review -type f | wc -l)"
+          echo "Extracted bytes: $(du -sb review | cut -f1)"
+
+      - name: Inspect package scripts and runtime requirements
+        working-directory: review
+        run: |
+          node --version
+          npm --version
+          node -e 'const p=require("./package.json"); console.log(JSON.stringify({name:p.name,version:p.version,engines:p.engines,scripts:p.scripts},null,2))'
+
+      - name: Install locked dependencies
+        working-directory: review
+        run: npm ci --no-audit --fund=false
+
+      - name: Run project test suite
+        working-directory: review
+        run: npm test
+
+      - name: Run endurance suite when defined
+        working-directory: review
+        shell: bash
+        run: |
+          set -euo pipefail
+          if node -e 'process.exit(require("./package.json").scripts?.["test:endurance"] ? 0 : 1)'; then
+            npm run test:endurance
+          else
+            echo "No test:endurance script defined; skipped."
+          fi
+
+      - name: Check JavaScript module syntax
+        working-directory: review
+        shell: bash
+        run: |
+          set -euo pipefail
+          find src scripts test -type f \( -name '*.mjs' -o -name '*.cjs' -o -name '*.js' \) -print0 |
+            xargs -0 -r -n1 node --check
+
+      - name: Audit production dependencies
+        working-directory: review
+        run: npm audit --omit=dev
+
+      - name: Publish review summary
+        if: always()
+        run: |
+          {
+            echo "## Browser Pool v0.41.0 archive review"
+            echo ""
+            echo "- Archive SHA-256 expected: `532859583934b5556020bfeb30afbeee78752fadb0fc66470561de514fa185`"
+            echo "- Source: repository archive on this PR branch"
+            echo "- No deployment, secrets, permissions, DNS, or external hosts are used."
+          } >> "$GITHUB_STEP_SUMMARY"

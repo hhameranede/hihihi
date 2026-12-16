@@ -36,7 +36,12 @@ function verifyTrustedSignature(value, trustedSigners, requiredRole) {
     if (signatureBytes.length !== 64 || signatureBytes.toString('base64') !== signature.value) return { ok: false, code: 'signature_encoding_invalid', keyId: signature.keyId };
     const unsigned = { ...value }; delete unsigned.signature;
     return verifySignature(null, Buffer.from(canonicalize(unsigned)), publicKey, signatureBytes)
-      ? { ok: true, keyId: signature.keyId } : { ok: false, code: 'signature_invalid', keyId: signature.keyId };
+      ? {
+        ok: true,
+        keyId: signature.keyId,
+        keyFingerprint: createHash('sha256').update(publicKey.export({ type: 'spki', format: 'der' })).digest('hex'),
+      }
+      : { ok: false, code: 'signature_invalid', keyId: signature.keyId };
   } catch { return { ok: false, code: 'signature_verification_error', keyId: signature.keyId }; }
 }
 

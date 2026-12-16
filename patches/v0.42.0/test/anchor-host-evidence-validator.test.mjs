@@ -48,7 +48,7 @@ function fixture() {
     hosts: { source: { reportPath: sourceReportPath, reportSha256: digest(readFileSync(sourceReportPath)) },
       recovery: { reportPath: recoveryReportPath, reportSha256: digest(readFileSync(recoveryReportPath)) } },
     failureDomains }, 'manifest-key', manifestKeys.privateKey);
-  return { root, manifest, sourceReportPath, recoveryReportPath, trustedSigners, evidencePaths };
+  return { root, manifest, sourceReportPath, recoveryReportPath, trustedSigners, evidencePaths, manifestKeys, operatorKeys };
 }
 
 test('validates paired preflight evidence but never certifies remote DR', () => {
@@ -137,5 +137,34 @@ test('rejects a manifest when its signing key is absent from the external trust 
     assert.equal(report.passed, false);
     assert.equal(report.checks.find((c) => c.code === 'manifest_signature').status, 'failed');
     assert.equal(report.trustLevel, 'untrusted');
+  } finally { rmSync(f.root, { recursive: true, force: true }); }
+});
+
+test('rejects reuse of the same Ed25519 key for manifest authority and independent operator', () => {
+  const f = fixture();
+  try {
+    f.trustedSigners[0].publicKeyPem = f.operatorKeys.publicKey.export({ type: 'spki', format: 'pem' });
+    f.trustedSigners[0].roles = ['manifest-authority', 'independent-operator'];
+    f.manifest = signed(f.manifest, 'manifest-key', f.operatorKeys.privateKey);
+    const report = validateAnchorHostEvidence({ manifest: f.manifest, trustedSigners: f.trustedSigners });
+    assert.equal(report.passed, false);
+    assert.match(report.checks.find((c) => c.code === 'failure_domain_storage_attested').error, /different Ed25519 public keys/);
+  } finally { rmSync(f.root, { recursive: true, force: true }); }
+});
+
+test('rejects stale signed failure-domain evidence even when its hash and signature are refreshed', () => {
+  const f = fixture();
+  try {
+    const evidencePath = f.evidencePaths.storage;
+    const evidence = JSON.parse(readFileSync(evidencePath, 'utf8'));
+    evidence.verifiedAt = new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString();
+    const resigned = signed(evidence, 'operator-key', f.operatorKeys.privateKey);
+    const bytes = Buffer.from(JSON.stringify(resigned));
+    writeFileSync(evidencePath, bytes, { mode: 0o600 }); chmodSync(evidencePath, 0o600);
+    f.manifest.failureDomains.storage.evidenceSha256 = digest(bytes);
+    f.manifest = signed(f.manifest, 'manifest-key', f.manifestKeys.privateKey);
+    const report = validateAnchorHostEvidence({ manifest: f.manifest, trustedSigners: f.trustedSigners });
+    assert.equal(report.passed, false);
+    assert.equal(report.checks.find((c) => c.code === 'failure_domain_storage_attested').status, 'failed');
   } finally { rmSync(f.root, { recursive: true, force: true }); }
 });

@@ -5,6 +5,12 @@ import { dirname, resolve } from 'node:path';
 const SHA256 = /^[a-f0-9]{64}$/;
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{2,95}$/;
 const FAILURE_DOMAINS = ['administration', 'storage', 'power', 'network', 'provider'];
+const MAX_EVIDENCE_AGE_MS = 24 * 60 * 60 * 1000;
+const MAX_FUTURE_SKEW_MS = 5 * 60 * 1000;
+function isFreshTimestamp(value, now = Date.now()) {
+  const timestamp = Date.parse(value);
+  return Number.isFinite(timestamp) && timestamp >= now - MAX_EVIDENCE_AGE_MS && timestamp <= now + MAX_FUTURE_SKEW_MS;
+}
 
 function fail(code, details = {}) { return { code, status: 'failed', ...details }; }
 function pass(code, details = {}) { return { code, status: 'passed', ...details }; }
@@ -73,7 +79,8 @@ export function validateAnchorHostEvidence({ manifest, manifestPath, trustedSign
         && typeof report?.hostLabel === 'string'
         && Array.isArray(report?.checks)
         && report.checks.length > 0
-        && report.checks.every((item) => item?.status === 'passed');
+        && report.checks.every((item) => item?.status === 'passed')
+        && isFreshTimestamp(report.generatedAt);
       loaded[role] = { file, report, actualHash };
       checks.push(digestMatches ? pass(`${role}_report_sha256`, { sha256: actualHash }) : fail(`${role}_report_sha256`, { expected: entry.reportSha256, actual: actualHash }));
       checks.push(reportValid ? pass(`${role}_preflight_report`, { hostLabel: report.hostLabel, generatedAt: report.generatedAt }) : fail(`${role}_preflight_report`));
@@ -104,12 +111,15 @@ export function validateAnchorHostEvidence({ manifest, manifestPath, trustedSign
       const evidence = evidenceFile.json;
       const evidenceSignature = verifyTrustedSignature(evidence, trustedSigners, 'independent-operator');
       if (!evidenceSignature.ok) throw new Error(`failure-domain signature rejected: ${evidenceSignature.code}`);
+      if (manifestSignature.ok && evidenceSignature.keyFingerprint === manifestSignature.keyFingerprint) {
+        throw new Error('manifest-authority and independent-operator must use different Ed25519 public keys');
+      }
       const validEvidence = evidence.schemaVersion === 1 && evidence.kind === 'anchor-failure-domain-evidence'
         && evidence.domain === domain && evidence.runId === manifest.runId
         && evidence.sourceHostLabel === loaded.source?.report?.hostLabel
         && evidence.recoveryHostLabel === loaded.recovery?.report?.hostLabel
         && evidence.distinct === true && evidence.verifiedByRole === 'independent-operator'
-        && Number.isFinite(Date.parse(evidence.verifiedAt))
+        && isFreshTimestamp(evidence.verifiedAt)
         && Array.isArray(evidence.observations) && evidence.observations.length > 0
         && evidence.observations.every((entry) => typeof entry === 'string' && entry.trim().length >= 8);
       checks.push(validEvidence ? pass(`failure_domain_${domain}_attested`, { evidenceSha256: actualHash, keyId: evidenceSignature.keyId })
@@ -137,7 +147,7 @@ export function validateAnchorHostEvidence({ manifest, manifestPath, trustedSign
     limitations: [
       'This validator is offline and does not contact either host.',
       'Different labels and paths do not prove distinct physical hosts or independent failure domains.',
-      'Ed25519 signatures authenticate the configured signer and exact evidence bytes; they do not prove the truth of operator observations.',
+      'Ed25519 signatures authenticate the configured signer and exact evidence bytes; they do not prove the truth of operator observations.\n      'Manifest, preflight and failure-domain evidence timestamps must be no older than 24 hours and no more than 5 minutes in the future.',
       'The external trust store must be protected and distributed independently of the manifest and evidence files.',
       'This result is not a backup-transfer, restore, failover, RPO/RTO, or production DR acceptance.',
     ],

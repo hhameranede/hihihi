@@ -8,6 +8,14 @@ on:
       - "patches/v0.42.0/**"
       - ".github/workflows/browser-pool-v042-hardening.yml"
 
+  push:
+    branches: [main]
+    paths:
+      - "browser-pool-control-plane-v0.41.0.zip"
+      - "patches/v0.42.0/**"
+      - ".github/workflows/browser-pool-v042-hardening.yml"
+
+  workflow_dispatch:
 permissions:
   contents: read
 

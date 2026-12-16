@@ -42,10 +42,10 @@ test('private anchor binding requires a private interface, explicit acknowledgem
   const tls = certificates(); const directory = mkdtempSync(join(tmpdir(), 'private-anchor-config-')); chmodSync(directory, 0o700);
   try {
     const common = { databasePath: join(directory, 'anchor.sqlite'), key: tls.key, cert: tls.cert, ca: tls.ca, clients: [{ id: 'private-client', certFingerprintSha256: tls.fingerprint, tokenSha256: hashAnchorToken('unit-test-token-12345678901234567890'), permissions: ['read'], anchorIds: ['test-anchor'] }] };
-    assert.throws(() => createRemoteAnchorService({ ...common, host: '0.0.0.0' }), /private binding requires/);
+    assert.throws(() => createRemoteAnchorService({ ...common, host: '0.0.0.0' }), /loopback/);
     assert.throws(() => createRemoteAnchorService({ ...common, host: '10.20.0.10' }), /private binding requires/);
     assert.throws(() => createRemoteAnchorService({ ...common, host: '10.20.0.10', privateNetworkAcknowledged: true }), /private binding requires/);
-    assert.throws(() => createRemoteAnchorService({ ...common, host: '203.0.113.10', privateNetworkAcknowledged: true, allowedPeerAddresses: ['10.20.0.11'] }), /private binding requires/);
+    assert.throws(() => createRemoteAnchorService({ ...common, host: '203.0.113.10', privateNetworkAcknowledged: true, allowedPeerAddresses: ['10.20.0.11'] }), /loopback/);
     assert.throws(() => createRemoteAnchorService({ ...common, host: '10.20.0.10', privateNetworkAcknowledged: true, allowedPeerAddresses: ['203.0.113.11'] }), /private binding requires/);
   } finally { rmSync(directory, { recursive: true, force: true }); rmSync(tls.dir, { recursive: true, force: true }); }
 });

@@ -1,0 +1,98 @@
+name: Browser Pool v0.42.0 hardening candidate
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "browser-pool-control-plane-v0.41.0.zip"
+      - "patches/v0.42.0/**"
+      - ".github/workflows/browser-pool-v042-hardening.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  hardening-candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout candidate
+        uses: actions/checkout@v4
+
+      - name: Verify immutable v0.41.0 input archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git hash-object browser-pool-control-plane-v0.41.0.zip)" = "6b470800d1a521742854b9f9c12bb7a3aaf96e4d"
+          echo "532859583934b5556020bfeb30afbeee78752fadb0fc66470561de51474fa185  browser-pool-control-plane-v0.41.0.zip" | sha256sum -c -
+          unzip -tq browser-pool-control-plane-v0.41.0.zip
+
+      - name: Extract base and apply reviewed hardening overlay
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p review
+          unzip -q browser-pool-control-plane-v0.41.0.zip -d review
+          cp patches/v0.42.0/src/anchor-host-evidence-validator.mjs review/src/
+          cp patches/v0.42.0/scripts/anchor-host-evidence-validator.mjs review/scripts/
+          cp patches/v0.42.0/src/remote-anchor-service.mjs review/src/
+          cp patches/v0.42.0/scripts/remote-anchor-service.mjs review/scripts/
+          cp patches/v0.42.0/test/anchor-host-evidence-validator.test.mjs review/test/
+          cp patches/v0.42.0/test/remote-anchor-service.test.mjs review/test/
+          cat patches/v0.42.0/README-HARDENING-ADDENDUM.md >> review/README.md
+          cat patches/v0.42.0/DISASTER-RECOVERY-HARDENING-ADDENDUM.md >> review/DISASTER-RECOVERY.md
+          test -f review/package-lock.json
+          echo "Overlay applied to isolated runner copy only."
+
+      - name: Install locked dependencies
+        working-directory: review
+        run: npm ci --no-audit --fund=false
+
+      - name: Run complete test suite
+        working-directory: review
+        run: npm test
+
+      - name: Run endurance suite
+        working-directory: review
+        run: npm run test:endurance
+
+      - name: Check JavaScript syntax
+        working-directory: review
+        shell: bash
+        run: |
+          set -euo pipefail
+          find src scripts test -type f \( -name '*.mjs' -o -name '*.cjs' -o -name '*.js' \) -print0 |
+            xargs -0 -r -n1 node --check
+
+      - name: Audit production dependencies
+        working-directory: review
+        run: npm audit --omit=dev
+
+      - name: Package hardened candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd review
+          zip -qr "$RUNNER_TEMP/browser-pool-control-plane-v0.42.0-hardening-candidate.zip" . -x "node_modules/*" "node_modules/**"
+          sha256sum "$RUNNER_TEMP/browser-pool-control-plane-v0.42.0-hardening-candidate.zip" | tee "$RUNNER_TEMP/candidate.sha256"
+
+      - name: Upload candidate artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-pool-control-plane-v0.42.0-hardening-candidate
+          path: |
+            ${{ runner.temp }}/browser-pool-control-plane-v0.42.0-hardening-candidate.zip
+            ${{ runner.temp }}/candidate.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Summarize scope
+        if: always()
+        run: |
+          {
+            echo "## v0.42.0 hardening candidate"
+            echo "- Input v0.41.0 archive remains unchanged."
+            echo "- Signed Ed25519 host-pair evidence and private-bind peer allowlisting are tested in an isolated runner."
+            echo "- No network listener, remote host, cloud provider, secret, permission, DNS, Production or InstaBox resource is modified."
+            echo "- Artifact is a review candidate only; it is not deployed or certified."
+          } >> "$GITHUB_STEP_SUMMARY"

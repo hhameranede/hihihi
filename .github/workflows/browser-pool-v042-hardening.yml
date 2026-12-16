@@ -41,6 +41,7 @@ jobs:
           cp patches/v0.42.0/test/remote-anchor-private-bind.test.mjs review/test/
           cat patches/v0.42.0/README-HARDENING-ADDENDUM.md >> review/README.md
           cat patches/v0.42.0/DISASTER-RECOVERY-HARDENING-ADDENDUM.md >> review/DISASTER-RECOVERY.md
+          cp patches/v0.42.0/TWO-HOST-ACCEPTANCE-PLAN.md review/TWO-HOST-ACCEPTANCE-PLAN.md
           test -f review/package-lock.json
           echo "Overlay applied to isolated runner copy only."
 

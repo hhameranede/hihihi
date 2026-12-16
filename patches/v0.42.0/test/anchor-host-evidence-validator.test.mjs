@@ -168,3 +168,44 @@ test('rejects stale signed failure-domain evidence even when its hash and signat
     assert.equal(report.checks.find((c) => c.code === 'failure_domain_storage_attested').status, 'failed');
   } finally { rmSync(f.root, { recursive: true, force: true }); }
 });
+
+
+test('rejects a stale manifest timestamp even when the manifest is correctly re-signed', () => {
+  const f = fixture();
+  try {
+    f.manifest.generatedAt = new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString();
+    f.manifest = signed(f.manifest, 'manifest-key', f.manifestKeys.privateKey);
+    const report = validateAnchorHostEvidence({ manifest: f.manifest, trustedSigners: f.trustedSigners });
+    assert.equal(report.passed, false);
+    assert.equal(report.checks.find((c) => c.code === 'manifest_timestamp').status, 'failed');
+  } finally { rmSync(f.root, { recursive: true, force: true }); }
+});
+
+test('resolves relative preflight report paths from the manifest directory', () => {
+  const f = fixture();
+  try {
+    f.manifest.hosts.source.reportPath = 'source-report.json';
+    f.manifest.hosts.recovery.reportPath = 'recovery-report.json';
+    f.manifest = signed(f.manifest, 'manifest-key', f.manifestKeys.privateKey);
+    const manifestPath = join(f.root, 'acceptance-manifest.json');
+    writeFileSync(manifestPath, JSON.stringify(f.manifest), { mode: 0o600 });
+    chmodSync(manifestPath, 0o600);
+    const report = validateAnchorHostEvidence({ manifest: f.manifest, manifestPath, trustedSigners: f.trustedSigners });
+    assert.equal(report.passed, true, JSON.stringify(report.checks));
+  } finally { rmSync(f.root, { recursive: true, force: true }); }
+});
+
+test('rejects stale preflight reports even when the digest and manifest signature are refreshed', () => {
+  const f = fixture();
+  try {
+    const source = JSON.parse(readFileSync(f.sourceReportPath, 'utf8'));
+    source.generatedAt = new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString();
+    writeFileSync(f.sourceReportPath, JSON.stringify(source), { mode: 0o600 });
+    chmodSync(f.sourceReportPath, 0o600);
+    f.manifest.hosts.source.reportSha256 = digest(readFileSync(f.sourceReportPath));
+    f.manifest = signed(f.manifest, 'manifest-key', f.manifestKeys.privateKey);
+    const report = validateAnchorHostEvidence({ manifest: f.manifest, trustedSigners: f.trustedSigners });
+    assert.equal(report.passed, false);
+    assert.equal(report.checks.find((c) => c.code === 'source_preflight_report').status, 'failed');
+  } finally { rmSync(f.root, { recursive: true, force: true }); }
+});

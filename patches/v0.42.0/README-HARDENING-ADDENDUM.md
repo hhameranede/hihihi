@@ -11,3 +11,4 @@ DR_ANCHOR_ALLOWED_PEER_ADDRESSES=10.20.0.11,10.20.0.12
 ```
 
 This application-layer guard is not a substitute for host firewall rules, security groups, private routing, certificate lifecycle, independent administration or provider controls. Do not bind a public interface. CI does not bind a real private interface or prove WAN/independent-host acceptance.
+\nSigned manifest and host/domain evidence timestamps must be no older than 24 hours and no more than 5 minutes in the future. The manifest-authority and independent-operator trust entries must resolve to different Ed25519 public keys; aliasing one public key under multiple key IDs does not satisfy separation.\n

@@ -147,7 +147,8 @@ export function validateAnchorHostEvidence({ manifest, manifestPath, trustedSign
     limitations: [
       'This validator is offline and does not contact either host.',
       'Different labels and paths do not prove distinct physical hosts or independent failure domains.',
-      'Ed25519 signatures authenticate the configured signer and exact evidence bytes; they do not prove the truth of operator observations.\n      'Manifest, preflight and failure-domain evidence timestamps must be no older than 24 hours and no more than 5 minutes in the future.',
+      'Ed25519 signatures authenticate the configured signer and exact evidence bytes; they do not prove the truth of operator observations.',
+      'Manifest, preflight and failure-domain evidence timestamps must be no older than 24 hours and no more than 5 minutes in the future.',
       'The external trust store must be protected and distributed independently of the manifest and evidence files.',
       'This result is not a backup-transfer, restore, failover, RPO/RTO, or production DR acceptance.',
     ],

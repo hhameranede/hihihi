@@ -65,15 +65,17 @@ export function validateAnchorHostEvidence({ manifest, manifestPath, trustedSign
   const manifestSignature = verifyTrustedSignature(manifest, trustedSigners, 'manifest-authority');
   checks.push(manifestSignature.ok ? pass('manifest_signature', { keyId: manifestSignature.keyId }) : fail('manifest_signature', { reason: manifestSignature.code }));
   checks.push(typeof manifest.runId === 'string' && SAFE_ID.test(manifest.runId) ? pass('run_id') : fail('run_id'));
-  const generatedAt = Date.parse(manifest.generatedAt);
-  checks.push(Number.isFinite(generatedAt) ? pass('manifest_timestamp') : fail('manifest_timestamp'));
+  checks.push(isFreshTimestamp(manifest.generatedAt) ? pass('manifest_timestamp')
+    : fail('manifest_timestamp', { error: 'manifest timestamp must be within the last 24 hours and no more than 5 minutes in the future' }));
 
   const loaded = {};
   for (const [role, expectedRole] of [['source', 'source'], ['recovery', 'recovery']]) {
     try {
       const entry = manifest.hosts?.[role];
       if (!isPlainObject(entry) || typeof entry.reportPath !== 'string' || !SHA256.test(entry.reportSha256 ?? '')) throw new Error(`${role} reportPath/reportSha256 is missing or malformed`);
-      const file = readEvidenceFile(entry.reportPath, `${role} preflight report`);
+      const reportPath = entry.reportPath.startsWith('/') ? resolve(entry.reportPath)
+        : resolve(manifestPath ? dirname(resolve(manifestPath)) : process.cwd(), entry.reportPath);
+      const file = readEvidenceFile(reportPath, `${role} preflight report`);
       const actualHash = sha256(file.bytes);
       const digestMatches = actualHash === entry.reportSha256;
       const report = file.json;

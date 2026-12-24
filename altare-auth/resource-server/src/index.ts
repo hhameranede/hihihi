@@ -15,13 +15,12 @@ interface Env {
   CF_ACCESS_CLIENT_SECRET: string;
 }
 
-const RESOURCE = "https://altare-mcp-staging.example.workers.dev/mcp";
-const AUTH_ISSUER = "https://altare-auth-staging.example.workers.dev";
+
 
 export default new OAuthResourceServer<Env, AuthProps>({
   resourceMetadata: {
-    resource: RESOURCE,
-    authorization_servers: [AUTH_ISSUER],
+    resource: "https://altare-mcp-resource-staging.example.workers.dev/mcp",
+    authorization_servers: ["https://altare-auth-staging.example.workers.dev"],
     resource_name: "Altare MCP (Staging)"
   },
   requiredScopes: ["mcp:read"],

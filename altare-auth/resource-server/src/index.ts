@@ -1,10 +1,15 @@
-import { OAuthResourceServer } from "@cloudflare/workers-oauth-provider";
+import {
+  OAuthResourceServer,
+  insufficientScope,
+  type AuthorizationServerBinding
+} from "@cloudflare/workers-oauth-provider";
 
-interface AuthServerBinding {
-  validateToken(resource: string, token: string): Promise<unknown>;
+interface AuthProps {
+  userId: string;
+  email: string;
 }
 interface Env {
-  AUTH_SERVER: AuthServerBinding;
+  AUTH_SERVER: AuthorizationServerBinding<AuthProps>;
   MCP_ORIGIN: string;
   CF_ACCESS_CLIENT_ID: string;
   CF_ACCESS_CLIENT_SECRET: string;
@@ -13,7 +18,7 @@ interface Env {
 const RESOURCE = "https://altare-mcp-staging.example.workers.dev/mcp";
 const AUTH_ISSUER = "https://altare-auth-staging.example.workers.dev";
 
-const resourceServer = new OAuthResourceServer<Env, { userId: string; email?: string }>({
+export default new OAuthResourceServer<Env, AuthProps>({
   resourceMetadata: {
     resource: RESOURCE,
     authorization_servers: [AUTH_ISSUER],
@@ -23,57 +28,46 @@ const resourceServer = new OAuthResourceServer<Env, { userId: string; email?: st
   validateToken: (env) => env.AUTH_SERVER.validateToken,
   handler: {
     async fetch(request, env, ctx) {
-      const required = request.method === "GET" || request.method === "HEAD"
+      // Until the upstream tool catalogue is mapped to read/write policy,
+      // use the conservative rule: every non-GET/HEAD MCP operation needs write.
+      const required = ["GET", "HEAD"].includes(request.method)
         ? ["mcp:read"]
         : ["mcp:read", "mcp:write"];
       if (!required.every((scope) => ctx.auth.scope.includes(scope))) {
-        return new Response(JSON.stringify({
-          error: "insufficient_scope",
-          required_scopes: required
-        }), {
-          status: 403,
-          headers: {
-            "content-type": "application/json",
-            "cache-control": "no-store",
-            "www-authenticate": `Bearer error="insufficient_scope", scope="${required.join(" ")}"`
-          }
-        });
+        return insufficientScope(ctx.auth, required);
       }
 
-      const origin = new URL(env.MCP_ORIGIN);
-      if (origin.protocol !== "https:") {
+      let origin: URL;
+      try {
+        origin = new URL(env.MCP_ORIGIN);
+      } catch {
         return Response.json({ error: "invalid_upstream_configuration" }, { status: 500 });
       }
+      if (origin.protocol !== "https:" || origin.username || origin.password) {
+        return Response.json({ error: "invalid_upstream_configuration" }, { status: 500 });
+      }
+
       const upstream = new URL("/mcp", origin);
       upstream.search = new URL(request.url).search;
-
       const headers = new Headers(request.headers);
       headers.delete("authorization");
+      headers.delete("host");
       headers.set("CF-Access-Client-Id", env.CF_ACCESS_CLIENT_ID);
       headers.set("CF-Access-Client-Secret", env.CF_ACCESS_CLIENT_SECRET);
-      headers.delete("host");
 
-      const upstreamResponse = await fetch(upstream, {
+      const response = await fetch(upstream, {
         method: request.method,
         headers,
         body: ["GET", "HEAD"].includes(request.method) ? undefined : request.body,
         redirect: "manual"
       });
-
-      const responseHeaders = new Headers(upstreamResponse.headers);
+      const responseHeaders = new Headers(response.headers);
       responseHeaders.set("cache-control", "no-store");
-      responseHeaders.delete("set-cookie");
-      return new Response(upstreamResponse.body, {
-        status: upstreamResponse.status,
-        statusText: upstreamResponse.statusText,
+      return new Response(response.body, {
+        status: response.status,
+        statusText: response.statusText,
         headers: responseHeaders
       });
     }
   }
 });
-
-export default {
-  fetch(request: Request, env: Env, ctx: ExecutionContext) {
-    return resourceServer.fetch(request, env, ctx);
-  }
-};

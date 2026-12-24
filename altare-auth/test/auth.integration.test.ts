@@ -3,24 +3,25 @@ import { env, exports } from "cloudflare:workers";
 import type { D1Migration } from "@cloudflare/vitest-plugin";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-declare module "cloudflare:workers" {
-  interface ProvidedEnv {
-    AUTH_DB: D1Database;
-    OAUTH_KV: KVNamespace;
-    OAUTH_ISSUER: string;
-    MCP_RESOURCE: string;
-    RESEND_API_KEY: string;
-    RESEND_FROM: string;
-    TEST_MIGRATIONS: D1Migration[];
-  }
-}
+type AuthTestEnv = {
+  AUTH_DB: D1Database;
+  TEST_MIGRATIONS: D1Migration[];
+};
 
+type AuthWorkerExports = {
+  default: {
+    fetch(request: Request | string | URL): Promise<Response>;
+  };
+};
+
+const authEnv = env as unknown as AuthTestEnv;
+const authWorker = exports as unknown as AuthWorkerExports;
 const AUTH_ORIGIN = "https://auth.test";
 const AUTHORIZED_EMAIL = "sameranede@gmail.com";
 const TEST_PASSWORD = "integration-test-password";
 
 async function issueSignupCsrf(): Promise<string> {
-  const response = await exports.default.fetch(`${AUTH_ORIGIN}/signup`);
+  const response = await authWorker.default.fetch(`${AUTH_ORIGIN}/signup`);
   expect(response.status).toBe(200);
   const html = await response.text();
   const token = /name="csrf_token" value="([^"]+)"/.exec(html)?.[1];
@@ -45,12 +46,12 @@ function signupRequest(csrfToken: string): Request {
 }
 
 async function signup(csrfToken: string): Promise<Response> {
-  return exports.default.fetch(signupRequest(csrfToken));
+  return authWorker.default.fetch(signupRequest(csrfToken));
 }
 
 describe("Altare Auth Workerd + D1 integration", () => {
   beforeEach(async () => {
-    await applyD1Migrations(env.AUTH_DB, env.TEST_MIGRATIONS);
+    await applyD1Migrations(authEnv.AUTH_DB, authEnv.TEST_MIGRATIONS);
   });
 
   afterEach(async () => {
@@ -72,7 +73,7 @@ describe("Altare Auth Workerd + D1 integration", () => {
     expect(replay.status).toBe(403);
     expect(await replay.json()).toEqual({ error: "csrf_rejected" });
 
-    const user = await env.AUTH_DB.prepare(
+    const user = await authEnv.AUTH_DB.prepare(
       "SELECT email FROM users WHERE email=?"
     ).bind(AUTHORIZED_EMAIL).first<{ email: string }>();
     expect(user?.email).toBe(AUTHORIZED_EMAIL);
@@ -92,7 +93,7 @@ describe("Altare Auth Workerd + D1 integration", () => {
     expect(statuses.filter(status => status === 429)).toHaveLength(5);
     expect(statuses.every(status => status === 200 || status === 429)).toBe(true);
 
-    const rateLimit = await env.AUTH_DB.prepare(
+    const rateLimit = await authEnv.AUTH_DB.prepare(
       "SELECT hit_count FROM auth_rate_limits WHERE bucket_hash IS NOT NULL"
     ).all<{ hit_count: number }>();
     expect(rateLimit.results.length).toBeGreaterThan(0);
@@ -114,15 +115,15 @@ describe("Altare Auth Workerd + D1 integration", () => {
     expect(verificationUrl).toBeDefined();
 
     const results = await Promise.all([
-      exports.default.fetch(verificationUrl!.toString()),
-      exports.default.fetch(verificationUrl!.toString())
+      authWorker.default.fetch(verificationUrl!.toString()),
+      authWorker.default.fetch(verificationUrl!.toString())
     ]);
     const bodies = await Promise.all(results.map(response => response.text()));
 
     expect(bodies.filter(body => body.includes("Email verified"))).toHaveLength(1);
     expect(bodies.filter(body => body.includes("invalid or expired"))).toHaveLength(1);
 
-    const user = await env.AUTH_DB.prepare(
+    const user = await authEnv.AUTH_DB.prepare(
       "SELECT email_verified_at FROM users WHERE email=?"
     ).bind(AUTHORIZED_EMAIL).first<{ email_verified_at: string | null }>();
     expect(user?.email_verified_at).toBeTruthy();

@@ -22,5 +22,8 @@
       "binding": "OAUTH_KV",
       "id": "REPLACE_WITH_STAGING_KV_ID"
     }
+  ],
+  "compatibility_flags": [
+    "global_fetch_strictly_public"
   ]
 }

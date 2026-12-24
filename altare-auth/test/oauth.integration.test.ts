@@ -267,11 +267,10 @@ describe("Altare OAuth 2.1 Workerd integration", () => {
     const valid = await authWorker.default.validateToken(MCP_RESOURCE, firstTokens.access_token);
     expect(valid?.props?.email).toBe(AUTHORIZED_EMAIL);
     expect(valid?.scope).toEqual(expect.arrayContaining(["mcp:read", "mcp:write"]));
-    const wrongAudience = await authWorker.default.validateToken(
+    await expect(authWorker.default.validateToken(
       "https://wrong-resource.test/mcp",
       firstTokens.access_token
-    );
-    expect(wrongAudience).toBeNull();
+    )).rejects.toThrow("resource must name one registered protected resource");
 
     const connections = await authWorker.default.fetch(new Request(`${AUTH_ORIGIN}/connections`, {
       headers: { cookie: sessionCookie }

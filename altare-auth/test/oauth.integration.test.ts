@@ -317,7 +317,7 @@ describe("Altare OAuth 2.1 Workerd integration", () => {
     expect((await authWorker.default.validateToken(MCP_RESOURCE, secondTokens.access_token))?.props?.email)
       .toBe(AUTHORIZED_EMAIL);
 
-    const standardRevoke = await authWorker.default.fetch(new Request(`${AUTH_ORIGIN}/revoke`, {
+    const standardRevoke = await authWorker.default.fetch(new Request(`${AUTH_ORIGIN}/oauth/token`, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({

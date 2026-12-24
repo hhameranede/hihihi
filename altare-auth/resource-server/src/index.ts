@@ -11,8 +11,6 @@ interface AuthProps {
 interface Env {
   AUTH_SERVER: AuthorizationServerBinding<AuthProps>;
   MCP_ORIGIN: string;
-  RESOURCE_URL: string;
-  AUTH_ISSUER: string;
   CF_ACCESS_CLIENT_ID: string;
   CF_ACCESS_CLIENT_SECRET: string;
 }

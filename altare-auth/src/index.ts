@@ -95,6 +95,7 @@ function sameOrigin(request: Request) {
 async function issueCsrfToken(env: Env, purpose: string) {
   const token = randomToken();
   const now = Date.now();
+  await env.AUTH_DB.prepare("DELETE FROM csrf_tokens WHERE expires_at<=?").bind(now).run();
   await env.AUTH_DB.prepare("INSERT INTO csrf_tokens(token_hash,purpose,expires_at,created_at) VALUES(?,?,?,?)")
     .bind(await sha256(token), purpose, now + 15 * 60 * 1000, now).run();
   return token;
@@ -109,6 +110,7 @@ async function consumeCsrfToken(env: Env, token: unknown, purpose: string) {
 async function enforceRateLimit(env: Env, request: Request, route: "signup" | "login", email: string) {
   const ip = request.headers.get("cf-connecting-ip") ?? "unknown";
   const now = Date.now();
+  await env.AUTH_DB.prepare("DELETE FROM auth_rate_limits WHERE expires_at<=?").bind(now).run();
   const rules = route === "signup"
     ? [{key: `signup:ip:${ip}`, limit: 5, windowMs: 60 * 60 * 1000}, {key: `signup:email:${email}`, limit: 3, windowMs: 60 * 60 * 1000}]
     : [{key: `login:ip:${ip}`, limit: 20, windowMs: 15 * 60 * 1000}, {key: `login:email:${email}`, limit: 10, windowMs: 15 * 60 * 1000}];
@@ -121,13 +123,14 @@ async function enforceRateLimit(env: Env, request: Request, route: "signup" | "l
         hit_count=CASE WHEN auth_rate_limits.window_started_at<=? THEN 1 ELSE auth_rate_limits.hit_count+1 END,
         window_started_at=CASE WHEN auth_rate_limits.window_started_at<=? THEN excluded.window_started_at ELSE auth_rate_limits.window_started_at END,
         expires_at=CASE WHEN auth_rate_limits.window_started_at<=? THEN excluded.expires_at ELSE auth_rate_limits.expires_at END
-      RETURNING hit_count`)
+      RETURNING hit_count, window_started_at`)
       .bind(bucketHash, now, now + rule.windowMs * 2, cutoff, cutoff, cutoff)
-      .first<{hit_count:number}>();
+      .first<{hit_count:number;window_started_at:number}>();
     if ((row?.hit_count ?? rule.limit + 1) > rule.limit) {
+      const retryAfter = Math.max(1, Math.ceil(((row?.window_started_at ?? now) + rule.windowMs - now) / 1000));
       return new Response("Too many attempts. Please try again later.", {
         status: 429,
-        headers: {"retry-after": String(Math.ceil(rule.windowMs / 1000)), "cache-control": "no-store"}
+        headers: {"retry-after": String(retryAfter), "cache-control": "no-store"}
       });
     }
   }

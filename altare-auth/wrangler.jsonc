@@ -1,0 +1,29 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "altare-auth-staging",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-24",
+  "workers_dev": true,
+  "vars": {
+    "OAUTH_ISSUER": "https://altare-auth-staging.example.workers.dev",
+    "MCP_RESOURCE": "https://altare-mcp-resource-staging.example.workers.dev/mcp",
+    "RESEND_FROM": "Altare <auth@example.invalid>"
+  },
+  "d1_databases": [
+    {
+      "binding": "AUTH_DB",
+      "database_name": "altare-auth-staging",
+      "database_id": "REPLACE_WITH_STAGING_D1_ID",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "kv_namespaces": [
+    {
+      "binding": "OAUTH_KV",
+      "id": "REPLACE_WITH_STAGING_KV_ID"
+    }
+  ],
+  "compatibility_flags": [
+    "global_fetch_strictly_public"
+  ]
+}

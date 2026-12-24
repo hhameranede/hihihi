@@ -1,0 +1,16 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "altare-mcp-resource-staging",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-24",
+  "workers_dev": true,
+  "vars": {
+    "MCP_ORIGIN": "https://mcp.movyza.sbs"
+  },
+  "services": [
+    {
+      "binding": "AUTH_SERVER",
+      "service": "altare-auth-staging"
+    }
+  ]
+}

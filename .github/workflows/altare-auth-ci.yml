@@ -1,0 +1,34 @@
+name: Altare Auth CI
+
+on:
+  pull_request:
+    paths:
+      - "altare-auth/**"
+      - ".github/workflows/altare-auth-ci.yml"
+  push:
+    branches:
+      - "feat/altare-email-oauth-auth-20261224"
+    paths:
+      - "altare-auth/**"
+      - ".github/workflows/altare-auth-ci.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: altare-auth
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        run: npm install
+      - name: Typecheck Auth and Resource Server
+        run: npm run check
+      - name: Run available tests
+        run: npm test

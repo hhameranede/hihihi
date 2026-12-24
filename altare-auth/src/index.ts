@@ -1,0 +1,205 @@
+import { AuthorizationError, OAuthAuthorizationServer, type AuthRequest } from "@cloudflare/workers-oauth-provider";
+import { WorkerEntrypoint } from "cloudflare:workers";
+
+interface Env {
+  AUTH_DB: D1Database;
+  OAUTH_KV: KVNamespace;
+  OAUTH_ISSUER: string;
+  MCP_RESOURCE: string;
+  RESEND_API_KEY: string;
+  RESEND_FROM: string;
+}
+
+const SCOPES = ["mcp:read", "mcp:write"];
+const SESSION_TTL_SECONDS = 60 * 60 * 24 * 14;
+const VERIFY_TTL_SECONDS = 60 * 60 * 24;
+const encoder = new TextEncoder();
+
+const oauthServer = (env: Env) => new OAuthAuthorizationServer<Env>({
+  issuer: env.OAUTH_ISSUER,
+  resources: [env.MCP_RESOURCE],
+  scopesSupported: SCOPES,
+  clientIdMetadataDocumentEnabled: true
+});
+
+function json(data: unknown, status = 200) {
+  return Response.json(data, { status, headers: { "cache-control": "no-store" } });
+}
+function html(body: string, status = 200) {
+  return new Response(body, { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" } });
+}
+function escapeHtml(value: string) {
+  return value.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+}
+function randomToken(bytes = 32) {
+  const data = crypto.getRandomValues(new Uint8Array(bytes));
+  return btoa(String.fromCharCode(...data)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+async function sha256(value: string) {
+  const digest = await crypto.subtle.digest("SHA-256", encoder.encode(value));
+  return [...new Uint8Array(digest)].map(x => x.toString(16).padStart(2, "0")).join("");
+}
+async function passwordHash(password: string, salt: string) {
+  const material = await crypto.subtle.importKey("raw", encoder.encode(password), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt: encoder.encode(salt), iterations: 310000, hash: "SHA-256" }, material, 256);
+  return [...new Uint8Array(bits)].map(x => x.toString(16).padStart(2, "0")).join("");
+}
+function cookie(request: Request, name: string) {
+  const raw = request.headers.get("cookie") ?? "";
+  const item = raw.split(";").map(v => v.trim()).find(v => v.startsWith(name + "="));
+  return item ? decodeURIComponent(item.slice(name.length + 1)) : null;
+}
+function setSessionCookie(token: string) {
+  return `altare_session=${encodeURIComponent(token)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${SESSION_TTL_SECONDS}`;
+}
+function clearSessionCookie() {
+  return "altare_session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0";
+}
+async function currentUser(request: Request, env: Env) {
+  const token = cookie(request, "altare_session");
+  if (!token) return null;
+  const row = await env.AUTH_DB.prepare(
+    "SELECT u.id, u.email, u.email_verified_at FROM auth_sessions s JOIN users u ON u.id=s.user_id WHERE s.id_hash=? AND s.expires_at>?"
+  ).bind(await sha256(token), new Date().toISOString()).first<{id:string;email:string;email_verified_at:string|null}>();
+  return row?.email_verified_at ? row : null;
+}
+async function sendVerification(env: Env, email: string, token: string) {
+  const verifyUrl = `${env.OAUTH_ISSUER}/verify?token=${encodeURIComponent(token)}`;
+  const response = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, "content-type": "application/json" },
+    body: JSON.stringify({
+      from: env.RESEND_FROM,
+      to: [email],
+      subject: "Verify your Altare account",
+      html: `<p>Verify your email to activate your Altare account.</p><p><a href="${verifyUrl}">Verify email</a></p><p>This link expires in 24 hours. If you did not create this account, ignore this message.</p>`,
+      text: `Verify your Altare account: ${verifyUrl}\nThis link expires in 24 hours.`
+    })
+  });
+  if (!response.ok) throw new Error("Email provider rejected verification message");
+}
+function page(title: string, content: string) {
+  return html(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title><style>body{font:16px system-ui;max-width:440px;margin:8vh auto;padding:24px;color:#172033}input,button{box-sizing:border-box;width:100%;padding:12px;margin:8px 0}button{cursor:pointer}</style><h1>${escapeHtml(title)}</h1>${content}</html>`);
+}
+function formError(message: string) { return page("Altare account", `<p>${escapeHtml(message)}</p><p><a href="/signup">Create account</a> · <a href="/login">Sign in</a></p>`); }
+function validEmail(email: string) { return email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email); }
+function sameOrigin(request: Request) {
+  const origin = request.headers.get("origin");
+  return !origin || origin === new URL(request.url).origin;
+}
+async function createSession(env: Env, userId: string) {
+  const token = randomToken();
+  const now = new Date();
+  await env.AUTH_DB.prepare("INSERT INTO auth_sessions(id_hash,user_id,expires_at,created_at) VALUES(?,?,?,?)")
+    .bind(await sha256(token), userId, new Date(now.getTime()+SESSION_TTL_SECONDS*1000).toISOString(), now.toISOString()).run();
+  return token;
+}
+async function handleSignup(request: Request, env: Env) {
+  if (!sameOrigin(request)) return json({error:"origin_rejected"},403);
+  const data = await request.formData();
+  const email = String(data.get("email") ?? "").trim().toLowerCase();
+  const password = String(data.get("password") ?? "");
+  if (!validEmail(email) || password.length < 12 || password.length > 256) return formError("Use a valid email and a password between 12 and 256 characters.");
+  const id = crypto.randomUUID(), salt = randomToken(16), now = new Date().toISOString();
+  try {
+    await env.AUTH_DB.prepare("INSERT INTO users(id,email,password_hash,password_salt,created_at,updated_at) VALUES(?,?,?,?,?,?)")
+      .bind(id,email,await passwordHash(password,salt),salt,now,now).run();
+  } catch { return formError("If this address can be registered, a verification email will be sent."); }
+  const token = randomToken();
+  await env.AUTH_DB.prepare("INSERT INTO email_verification_tokens(token_hash,user_id,expires_at,created_at) VALUES(?,?,?,?)")
+    .bind(await sha256(token),id,new Date(Date.now()+VERIFY_TTL_SECONDS*1000).toISOString(),now).run();
+  try { await sendVerification(env,email,token); }
+  catch { return formError("Account created, but verification email could not be sent. Contact support before retrying."); }
+  return page("Check your email", "<p>We sent a verification link. It expires in 24 hours.</p>");
+}
+async function handleVerify(url: URL, env: Env) {
+  const token = url.searchParams.get("token") ?? "";
+  if (token.length < 32 || token.length > 128) return formError("This verification link is invalid or expired.");
+  const hash = await sha256(token), now = new Date().toISOString();
+  const row = await env.AUTH_DB.prepare("SELECT user_id FROM email_verification_tokens WHERE token_hash=? AND consumed_at IS NULL AND expires_at>?").bind(hash,now).first<{user_id:string}>();
+  if (!row) return formError("This verification link is invalid or expired.");
+  await env.AUTH_DB.batch([
+    env.AUTH_DB.prepare("UPDATE users SET email_verified_at=?,updated_at=? WHERE id=? AND email_verified_at IS NULL").bind(now,now,row.user_id),
+    env.AUTH_DB.prepare("UPDATE email_verification_tokens SET consumed_at=? WHERE token_hash=? AND consumed_at IS NULL").bind(now,hash)
+  ]);
+  return page("Email verified", '<p>Your email is verified. <a href="/login">Sign in</a>.</p>');
+}
+async function handleLogin(request: Request, env: Env) {
+  if (!sameOrigin(request)) return json({error:"origin_rejected"},403);
+  const data = await request.formData();
+  const email = String(data.get("email") ?? "").trim().toLowerCase();
+  const password = String(data.get("password") ?? "");
+  const user = await env.AUTH_DB.prepare("SELECT id,password_hash,password_salt,email_verified_at FROM users WHERE email=?").bind(email).first<{id:string;password_hash:string;password_salt:string;email_verified_at:string|null}>();
+  const actual = user ? await passwordHash(password,user.password_salt) : await passwordHash(password || "invalid-password", "constant-dummy-salt");
+  if (!user || actual !== user.password_hash) return formError("Email or password is incorrect.");
+  if (!user.email_verified_at) return formError("Verify your email before signing in.");
+  const session = await createSession(env,user.id);
+  const requestedReturn = String(data.get("return_to") ?? "/");
+  let destination = new URL("/", request.url);
+  try {
+    const candidate = new URL(requestedReturn, request.url);
+    if (candidate.origin === new URL(request.url).origin && candidate.pathname === "/authorize") destination = candidate;
+  } catch {}
+  const response = Response.redirect(destination.toString(),303);
+  response.headers.append("set-cookie",setSessionCookie(session));
+  response.headers.set("cache-control","no-store");
+  return response;
+}
+async function authorize(request: Request, env: Env) {
+  const oauth = oauthServer(env).getOAuthApi(env);
+  let authRequest: AuthRequest;
+  try {
+    authRequest = await oauth.parseAuthRequest(new Request(new URL(request.url), { method:"GET", headers: request.headers }));
+  } catch (error) {
+    if (error instanceof AuthorizationError) return error.redirectTo ? Response.redirect(error.redirectTo.toString(),302) : new Response(error.description,{status:400});
+    throw error;
+  }
+  const user = await currentUser(request,env);
+  if (!user) {
+    const returnTo = encodeURIComponent(new URL(request.url).pathname + new URL(request.url).search);
+    return Response.redirect(new URL(`/login?return_to=${returnTo}`,request.url).toString(),302);
+  }
+  const client = await oauth.lookupClient(authRequest.clientId);
+  if (!client) return new Response("Unknown OAuth client",{status:400});
+  if (request.method === "GET") {
+    const hidden = [...new URL(request.url).searchParams].map(([k,v]) => `<input type="hidden" name="${escapeHtml(k)}" value="${escapeHtml(v)}">`).join("");
+    return page("Authorize Altare", `<p><strong>${escapeHtml(client.clientName ?? authRequest.clientId)}</strong> requests access to your Altare MCP account.</p><p>Permissions: ${escapeHtml(authRequest.scope.join(", "))}</p><form method="post" action="/authorize?${escapeHtml(new URL(request.url).searchParams.toString())}">${hidden}<button name="decision" value="allow">Allow</button><button name="decision" value="deny">Deny</button></form>`);
+  }
+  const data = await request.formData();
+  if (data.get("decision") !== "allow") return new Response("Authorization denied",{status:403});
+  const { redirectTo } = await oauth.completeAuthorization({
+    request: authRequest,
+    userId: user.id,
+    metadata: { clientName: client.clientName },
+    scope: authRequest.scope.filter(scope => SCOPES.includes(scope)),
+    props: { userId: user.id, email: user.email }
+  });
+  return Response.redirect(redirectTo.toString(),302);
+}
+
+export default class AltareAuth extends WorkerEntrypoint<Env> {
+  async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    if (url.pathname === "/health") return json({status:"ok",service:"altare-auth"});
+    if (url.pathname === "/signup" && request.method === "GET") return page("Create Altare account", '<form method="post"><label>Email</label><input type="email" name="email" required><label>Password (12+ characters)</label><input type="password" name="password" minlength="12" required><button>Create account</button></form><p><a href="/login">Sign in</a></p>');
+    if (url.pathname === "/signup" && request.method === "POST") return handleSignup(request,this.env);
+    if (url.pathname === "/verify" && request.method === "GET") return handleVerify(url,this.env);
+    if (url.pathname === "/login" && request.method === "GET") {
+      const returnTo = url.searchParams.get("return_to") ?? "/";
+      let safeReturn = "/";
+      try { const candidate = new URL(returnTo, request.url); if (candidate.origin === url.origin && candidate.pathname === "/authorize") safeReturn = candidate.pathname + candidate.search; } catch {}
+      return page("Sign in to Altare", `<form method="post"><input type="hidden" name="return_to" value="${escapeHtml(safeReturn)}"><label>Email</label><input type="email" name="email" required><label>Password</label><input type="password" name="password" required><button>Sign in</button></form><p><a href="/signup">Create account</a></p>`);
+    }
+    if (url.pathname === "/login" && request.method === "POST") return handleLogin(request,this.env);
+    if (url.pathname === "/logout" && request.method === "POST") {
+      const token = cookie(request,"altare_session");
+      if (token) await this.env.AUTH_DB.prepare("DELETE FROM auth_sessions WHERE id_hash=?").bind(await sha256(token)).run();
+      return new Response(null,{status:303,headers:{location:"/login","set-cookie":clearSessionCookie(),"cache-control":"no-store"}});
+    }
+    if (url.pathname === "/authorize") return authorize(request,this.env);
+    return oauthServer(this.env).fetch(request,this.env,this.ctx);
+  }
+  validateToken(resource: string, token: string) {
+    return oauthServer(this.env).validateToken(resource,token,this.env);
+  }
+}

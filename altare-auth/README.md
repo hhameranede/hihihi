@@ -1,0 +1,41 @@
+# Altare MCP — Email/Password + OAuth 2.1 authorization (staging scaffold)
+
+This is an isolated implementation area. It does **not** replace the current Altare MCP Portal, proxy, VPS tunnel, Access service-token policy, or any Production Worker.
+
+## What is included
+
+- Email/password account creation with email verification through Resend.
+- Password hashing with PBKDF2-SHA-256 (310,000 iterations) and per-user random salts.
+- Hashed, opaque session identifiers in D1; Secure/HttpOnly/SameSite=Lax cookies.
+- Single-use, hashed email-verification tokens with a 24-hour expiry.
+- OAuth 2.1 authorization using Cloudflare's `@cloudflare/workers-oauth-provider`.
+- Authorization Code + PKCE, resource indication, client metadata validation, token/revocation/discovery endpoints supplied by the OAuth library.
+- User consent before issuing a token; `mcp:read` and `mcp:write` scopes.
+
+## Important architecture boundary
+
+An authorization server alone does not protect the MCP endpoint. This branch now includes a separate `resource-server/` Worker using `OAuthResourceServer`; it validates tokens through the Auth Worker Service Binding, applies a conservative `mcp:write` requirement to non-GET/HEAD requests, then forwards to the existing MCP origin using Cloudflare Access service-token headers. It does not change the live proxy. The staging resource URL and issuer are placeholders and must be changed to the exact deployed Worker URLs. Tool-level read/write mapping remains necessary because MCP tool calls use POST for both reads and writes.
+
+## Staging setup (not performed)
+
+1. Create a dedicated staging D1 database and KV namespace. Never reuse Production resources.
+2. Set the D1 and KV IDs in `wrangler.jsonc`; apply `migrations/0001_auth.sql`.
+3. Add the Worker secret `RESEND_API_KEY` using a dedicated Resend key with sending-only scope.
+4. Configure `RESEND_FROM` to a sender on a verified domain owned for Altare. The current placeholder is intentionally non-sendable.
+5. Set `OAUTH_ISSUER` to the final HTTPS staging origin and `MCP_RESOURCE` to the exact MCP resource URI.
+6. Install dependencies, run typecheck/tests, and deploy only to an isolated staging Worker after explicit approval.
+7. Set `RESOURCE_URL` and `AUTH_ISSUER` in `resource-server/wrangler.jsonc` to the exact HTTPS Worker URLs; ensure these match the auth Worker `MCP_RESOURCE` and `OAUTH_ISSUER` values byte-for-byte. Bind `AUTH_SERVER` to `altare-auth-staging` and set `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET` as resource Worker secrets using a dedicated staging Access service token. Do not reuse or remove the existing Production token/policy.
+
+## Security review items before any deployment
+
+- Add CSRF protection (synchronizer token) to signup, login, logout, and consent forms. This is a release blocker; same-origin checking alone is not sufficient.
+- Add login/signup rate limiting, abuse controls, password reset, email resend, account deletion, session management, and security event audit.
+- Add durable OAuth consent persistence/revocation UX and review scopes against each MCP tool's read/write impact.
+- Review D1 batch atomicity and concurrent verification-token consumption.
+- Add unit and workerd end-to-end tests for registration, verification, session expiry, OAuth discovery, PKCE, consent, token validation, revocation, and cross-resource rejection.
+- Set a dedicated sender domain and confirm Resend domain ownership.
+- Perform independent security review before production use.
+
+## Status
+
+**Source scaffold only — not typechecked, tested, or deployed.** The resource-server adapter is included but not yet connected to a deployed staging Auth Worker or MCP origin. No secrets, DNS, Cloudflare resources, Access policy, or Production state are changed by this branch.

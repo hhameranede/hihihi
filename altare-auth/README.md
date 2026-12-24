@@ -5,6 +5,7 @@ This is an isolated implementation area. It does **not** replace the current Alt
 ## What is included
 
 - Email/password account creation with email verification through Resend.
+- **Single-account allowlist:** only `sameranede@gmail.com` may register, sign in, hold an active session, or complete OAuth authorization. The policy is enforced in the Auth Worker, not only in the HTML form; non-allowlisted sessions are rejected.
 - Password hashing with PBKDF2-SHA-256 (310,000 iterations) and per-user random salts.
 - Hashed, opaque session identifiers in D1; Secure/HttpOnly/SameSite=Lax cookies.
 - Single-use, hashed email-verification tokens with a 24-hour expiry.
@@ -15,6 +16,10 @@ This is an isolated implementation area. It does **not** replace the current Alt
 ## Important architecture boundary
 
 An authorization server alone does not protect the MCP endpoint. This branch now includes a separate `resource-server/` Worker using `OAuthResourceServer`; it validates tokens through the Auth Worker Service Binding, applies a conservative `mcp:write` requirement to non-GET/HEAD requests, then forwards to the existing MCP origin using Cloudflare Access service-token headers. It does not change the live proxy. The staging resource URL and issuer are placeholders and must be changed to the exact deployed Worker URLs. Tool-level read/write mapping remains necessary because MCP tool calls use POST for both reads and writes.
+
+## Single-account access policy
+
+The initial deployment is intentionally owner-only. `altare-auth/src/policy.ts` is the single source of truth for the permitted email. Keep the exact address in sync with the account owner; do not add self-service invitations or additional users without a separately reviewed policy change. The Auth Worker checks the policy during registration, login, session resolution, and therefore before OAuth authorization. No production account migration or deployment is part of this branch.
 
 ## Staging setup (not performed)
 

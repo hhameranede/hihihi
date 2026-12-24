@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 type OAuthTestEnv = {
   AUTH_DB: D1Database;
   TEST_MIGRATIONS: import("@cloudflare/vitest-plugin").D1Migration[];
+  OAUTH_ISSUER: string;
+  MCP_RESOURCE: string;
 };
 
 type AuthWorkerExports = {
@@ -23,10 +25,10 @@ type AuthWorkerExports = {
 
 const authEnv = env as unknown as OAuthTestEnv;
 const authWorker = exports as unknown as AuthWorkerExports;
-const AUTH_ORIGIN = "https://auth.test";
+const AUTH_ORIGIN = authEnv.OAUTH_ISSUER;
 const AUTHORIZED_EMAIL = "sameranede@gmail.com";
 const TEST_PASSWORD = "integration-test-password";
-const MCP_RESOURCE = "https://mcp.test/mcp";
+const MCP_RESOURCE = authEnv.MCP_RESOURCE;
 const CLIENT_ID = "https://client.test/oauth-client.json";
 const REDIRECT_URI = "https://client.test/callback";
 

@@ -9,6 +9,9 @@ export default defineConfig({
       wrangler: { configPath: "./wrangler.jsonc" },
       remoteBindings: false,
       miniflare: {
+        serviceBindings: {
+          AUTH_SERVER_TEST: "altare-auth-staging"
+        },
         d1Databases: {
           AUTH_DB: "00000000-0000-0000-0000-000000000001"
         },

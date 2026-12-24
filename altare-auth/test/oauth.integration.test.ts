@@ -329,4 +329,67 @@ describe("Altare OAuth 2.1 Workerd integration", () => {
     expect([200, 204]).toContain(standardRevoke.status);
     expect(await authWorker.default.validateToken(MCP_RESOURCE, secondTokens.access_token)).toBeNull();
   });
+  it("rejects replay of a consumed browser-bound consent handle when a fresh CSRF token is supplied", async () => {
+    const sessionCookie = await createOwnerSession();
+    const firstPkce = await pkcePair();
+    const first = await beginAuthorization(
+      sessionCookie,
+      "oauth-state-consent-replay-first",
+      firstPkce.verifier,
+      firstPkce.challenge
+    );
+    expect(first.consentPage.status).toBe(200);
+    const firstHtml = await first.consentPage.text();
+    const firstHandle = /name="handle" value="([^"]+)"/.exec(firstHtml)?.[1];
+    expect(firstHandle).toBeTruthy();
+    const originalConsentCookies = cookiePairs(first.consentPage);
+    const approved = await approveConsent(sessionCookie, new Response(firstHtml, {
+      status: first.consentPage.status,
+      headers: first.consentPage.headers
+    }));
+    expect(approved.response.status).toBe(302);
+
+    const secondPkce = await pkcePair();
+    const second = await beginAuthorization(
+      sessionCookie,
+      "oauth-state-consent-replay-second",
+      secondPkce.verifier,
+      secondPkce.challenge
+    );
+    expect(second.consentPage.status).toBe(200);
+    const secondHtml = await second.consentPage.text();
+    const freshCsrf = csrfFrom(secondHtml);
+
+    let replayResponse: Response | undefined;
+    let replayRejected = false;
+    try {
+      replayResponse = await authWorker.default.fetch(new Request(`${AUTH_ORIGIN}/authorize`, {
+        method: "POST",
+        redirect: "manual",
+        headers: {
+          origin: AUTH_ORIGIN,
+          "sec-fetch-site": "same-origin",
+          cookie: cookieHeader([sessionCookie], originalConsentCookies),
+          "content-type": "application/x-www-form-urlencoded"
+        },
+        body: new URLSearchParams([
+          ["csrf_token", freshCsrf],
+          ["handle", firstHandle!],
+          ["decision", "allow"],
+          ["scope", "mcp:read"],
+          ["scope", "mcp:write"]
+        ])
+      }));
+    } catch {
+      replayRejected = true;
+    }
+    expect(replayRejected || (replayResponse !== undefined && replayResponse.status !== 302)).toBe(true);
+
+    const connections = await authWorker.default.fetch(new Request(`${AUTH_ORIGIN}/connections`, {
+      headers: { cookie: sessionCookie }
+    }));
+    const connectionsHtml = await connections.text();
+    expect((connectionsHtml.match(/name="grant_id"/g) ?? []).length).toBe(1);
+  });
+
 });

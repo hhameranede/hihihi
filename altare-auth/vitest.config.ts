@@ -11,25 +11,26 @@ export default defineConfig({
       miniflare: {
         serviceBindings: {
           AUTH_SERVER_TEST: "altare-auth-staging",
-          AUTH_SERVER_RESTART_TEST: "altare-auth-restart-probe"
+          AUTH_KV_PROBE_TEST: "altare-auth-kv-probe"
         },
         workers: [
           {
-            name: "altare-auth-restart-probe",
-            scriptPath: "./src/index.ts",
+            name: "altare-auth-kv-probe",
             modules: true,
-            d1Databases: {
-              AUTH_DB: "00000000-0000-0000-0000-000000000001"
-            },
+            script: `export default {
+              async fetch(_request, env) {
+                const [grants, tokens] = await Promise.all([
+                  env.OAUTH_KV.list({ prefix: "grant:" }),
+                  env.OAUTH_KV.list({ prefix: "token:" })
+                ]);
+                return Response.json({
+                  grants: grants.keys.map((key) => key.name),
+                  tokens: tokens.keys.map((key) => key.name)
+                });
+              }
+            };`,
             kvNamespaces: {
               OAUTH_KV: "OAUTH_KV"
-            },
-            bindings: {
-              OAUTH_ISSUER: "https://auth.test",
-              MCP_RESOURCE: "https://altare-mcp-resource-staging.example.workers.dev/mcp",
-              RESEND_API_KEY: "test-resend-key",
-              RESEND_FROM: "Altare Test <auth@test.invalid>",
-              CONSENT_SECRET: "integration-test-consent-secret-at-least-32-chars"
             }
           }
         ],

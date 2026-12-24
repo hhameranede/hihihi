@@ -8,6 +8,7 @@ on:
   push:
     branches:
       - "feat/altare-email-oauth-auth-20261224"
+      - "feat/altare-single-account-allowlist-20261224"
     paths:
       - "altare-auth/**"
       - ".github/workflows/altare-auth-ci.yml"

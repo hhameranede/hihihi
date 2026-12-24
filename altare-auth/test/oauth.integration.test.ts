@@ -430,30 +430,25 @@ describe("Altare OAuth 2.1 Workerd integration", () => {
 
     // Simulate KV's automatic TTL expiry without sleeping for ten minutes.
     await authEnv.OAUTH_KV.delete(transactionKey);
-    let response: Response | undefined;
-    let rejected = false;
-    try {
-      response = await authWorker.default.fetch(new Request(`${AUTH_ORIGIN}/authorize`, {
-        method: "POST",
-        redirect: "manual",
-        headers: {
-          origin: AUTH_ORIGIN,
-          "sec-fetch-site": "same-origin",
-          cookie: cookieHeader([sessionCookie], consentCookies),
-          "content-type": "application/x-www-form-urlencoded"
-        },
-        body: new URLSearchParams([
-          ["csrf_token", csrf],
-          ["handle", handle!],
-          ["decision", "allow"],
-          ["scope", "mcp:read"],
-          ["scope", "mcp:write"]
-        ])
-      }));
-    } catch {
-      rejected = true;
-    }
-    expect(rejected || (response !== undefined && response.status !== 302)).toBe(true);
+    const response = await authWorker.default.fetch(new Request(`${AUTH_ORIGIN}/authorize`, {
+      method: "POST",
+      redirect: "manual",
+      headers: {
+        origin: AUTH_ORIGIN,
+        "sec-fetch-site": "same-origin",
+        cookie: cookieHeader([sessionCookie], consentCookies),
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      body: new URLSearchParams([
+        ["csrf_token", csrf],
+        ["handle", handle!],
+        ["decision", "allow"],
+        ["scope", "mcp:read"],
+        ["scope", "mcp:write"]
+      ])
+    }));
+    expect(response.status).toBe(400);
+    expect(await response.text()).toContain("expired or was already used");
   });
 
   it("persists OAuth grant and token records across independent Worker isolates and observes revocation", async () => {
@@ -485,8 +480,10 @@ describe("Altare OAuth 2.1 Workerd integration", () => {
       headers: { cookie: sessionCookie }
     }));
     expect(connections.status).toBe(200);
-    const grantId = /name="grant_id" value="([^"]+)"/.exec(await connections.text())?.[1];
+    const connectionsHtml = await connections.text();
+    const grantId = /name="grant_id" value="([^"]+)"/.exec(connectionsHtml)?.[1];
     expect(grantId).toBeTruthy();
+    const revokeCsrf = csrfFrom(connectionsHtml);
 
     // This is a separate Workerd Worker isolate, not the Auth Worker's module cache.
     // It shares only the local OAUTH_KV namespace and can read provider-managed records.
@@ -497,16 +494,18 @@ describe("Altare OAuth 2.1 Workerd integration", () => {
     expect(stored.grants.some(key => key.includes(grantId!))).toBe(true);
     expect(stored.tokens.some(key => key.includes(grantId!))).toBe(true);
 
-    const revoke = await authWorker.default.fetch(new Request(`${AUTH_ORIGIN}/oauth/token`, {
+    const revoke = await authWorker.default.fetch(new Request(`${AUTH_ORIGIN}/connections/revoke`, {
       method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        token: tokens.access_token,
-        token_type_hint: "access_token",
-        client_id: CLIENT_ID
-      })
+      redirect: "manual",
+      headers: {
+        origin: AUTH_ORIGIN,
+        "sec-fetch-site": "same-origin",
+        cookie: sessionCookie,
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      body: new URLSearchParams({ csrf_token: revokeCsrf, grant_id: grantId! })
     }));
-    expect([200, 204]).toContain(revoke.status);
+    expect(revoke.status).toBe(303);
 
     const afterRevoke = await probe.fetch(new Request("https://kv-probe.test/"));
     const remaining = await afterRevoke.json() as { grants: string[]; tokens: string[] };

@@ -156,7 +156,13 @@ describe("Altare Auth Workerd + D1 integration", () => {
     const signupToken = await issueCsrf("/signup");
     expect((await signup(signupToken)).status).toBe(200);
     expect(verificationUrl).toBeDefined();
-    expect((await authWorker.default.fetch(verificationUrl!.toString())).status).toBe(200);
+    const verification = await authWorker.default.fetch(verificationUrl!.toString());
+    expect(verification.status).toBe(200);
+    expect(await verification.text()).toContain("Email verified");
+    const verifiedUser = await authEnv.AUTH_DB.prepare(
+      "SELECT email_verified_at FROM users WHERE email=?"
+    ).bind(AUTHORIZED_EMAIL).first<{ email_verified_at: string | null }>();
+    expect(verifiedUser?.email_verified_at).toBeTruthy();
 
     const loginToken = await issueCsrf("/login");
     const login = await authWorker.default.fetch(new Request(`${AUTH_ORIGIN}/login`, {
@@ -174,7 +180,7 @@ describe("Altare Auth Workerd + D1 integration", () => {
       })
     }));
 
-    expect(login.status).toBe(303);
+    expect(login.status, await login.clone().text()).toBe(303);
     expect(login.headers.get("location")).toContain("/connections");
     const sessionCookie = login.headers.get("set-cookie")?.split(";")[0];
     expect(sessionCookie).toMatch(/^altare_session=/);

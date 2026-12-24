@@ -228,4 +228,51 @@ describe("Altare Auth Workerd + D1 integration", () => {
     ).first<{ count: number }>();
     expect(sessions?.count).toBe(0);
   });
+  it("rejects a session after its stored expiry time", async () => {
+    let verificationUrl: URL | undefined;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+      const payload = JSON.parse(String(init?.body)) as { html: string };
+      const href = /href="([^"]+)"/.exec(payload.html)?.[1];
+      if (!href) throw new Error("Resend payload did not contain a verification URL");
+      verificationUrl = new URL(href);
+      return Response.json({ id: "resend-test-message" });
+    });
+
+    const signupToken = await issueCsrf("/signup");
+    expect((await signup(signupToken)).status).toBe(200);
+    expect(verificationUrl).toBeDefined();
+    expect((await authWorker.default.fetch(verificationUrl!.toString())).status).toBe(200);
+
+    const loginToken = await issueCsrf("/login");
+    const login = await authWorker.default.fetch(new Request(`${AUTH_ORIGIN}/login`, {
+      method: "POST",
+      redirect: "manual",
+      headers: {
+        origin: AUTH_ORIGIN,
+        "sec-fetch-site": "same-origin",
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      body: new URLSearchParams({
+        csrf_token: loginToken,
+        email: AUTHORIZED_EMAIL,
+        password: TEST_PASSWORD,
+        return_to: "/connections"
+      })
+    }));
+    expect(login.status).toBe(303);
+    const sessionCookie = login.headers.get("set-cookie")?.split(";")[0];
+    expect(sessionCookie).toMatch(/^altare_session=/);
+
+    await authEnv.AUTH_DB.prepare(
+      "UPDATE auth_sessions SET expires_at=?"
+    ).bind(new Date(Date.now() - 60_000).toISOString()).run();
+
+    const expiredSession = await authWorker.default.fetch(new Request(
+      `${AUTH_ORIGIN}/connections`,
+      { redirect: "manual", headers: { cookie: sessionCookie! } }
+    ));
+    expect(expiredSession.status).toBe(302);
+    expect(expiredSession.headers.get("location")).toContain("/login");
+  });
+
 });

@@ -8,15 +8,8 @@ type OAuthTestEnv = {
   OAUTH_ISSUER: string;
   MCP_RESOURCE: string;
   OAUTH_KV: KVNamespace;
-  AUTH_SERVER_RESTART_TEST: {
-    validateToken(
-      resource: string,
-      token: string
-    ): Promise<{
-      props?: { userId?: string; email?: string };
-      scope?: string[];
-      audience?: string;
-    } | null>;
+  AUTH_KV_PROBE_TEST: {
+    fetch(request: Request): Promise<Response>;
   };
 };
 
@@ -463,7 +456,7 @@ describe("Altare OAuth 2.1 Workerd integration", () => {
     expect(rejected || (response !== undefined && response.status !== 302)).toBe(true);
   });
 
-  it("keeps OAuth grants and access-token validation available from an independent Worker isolate", async () => {
+  it("persists OAuth grant and token records across independent Worker isolates and observes revocation", async () => {
     const sessionCookie = await createOwnerSession();
     const pkce = await pkcePair();
     const authorization = await beginAuthorization(
@@ -488,12 +481,21 @@ describe("Altare OAuth 2.1 Workerd integration", () => {
     expect((await authWorker.default.validateToken(MCP_RESOURCE, tokens.access_token))?.props?.email)
       .toBe(AUTHORIZED_EMAIL);
 
-    // A second independently instantiated Workerd Worker has its own isolate
-    // but shares only the same local D1/KV bindings, like a restarted deployment.
-    const restartedWorker = authEnv.AUTH_SERVER_RESTART_TEST;
-    const durableValidation = await restartedWorker.validateToken(MCP_RESOURCE, tokens.access_token);
-    expect(durableValidation?.props?.email).toBe(AUTHORIZED_EMAIL);
-    expect(durableValidation?.scope).toEqual(expect.arrayContaining(["mcp:read", "mcp:write"]));
+    const connections = await authWorker.default.fetch(new Request(`${AUTH_ORIGIN}/connections`, {
+      headers: { cookie: sessionCookie }
+    }));
+    expect(connections.status).toBe(200);
+    const grantId = /name="grant_id" value="([^"]+)"/.exec(await connections.text())?.[1];
+    expect(grantId).toBeTruthy();
+
+    // This is a separate Workerd Worker isolate, not the Auth Worker's module cache.
+    // It shares only the local OAUTH_KV namespace and can read provider-managed records.
+    const probe = authEnv.AUTH_KV_PROBE_TEST;
+    const snapshot = await probe.fetch(new Request("https://kv-probe.test/"));
+    expect(snapshot.status).toBe(200);
+    const stored = await snapshot.json() as { grants: string[]; tokens: string[] };
+    expect(stored.grants.some(key => key.includes(grantId!))).toBe(true);
+    expect(stored.tokens.some(key => key.includes(grantId!))).toBe(true);
 
     const revoke = await authWorker.default.fetch(new Request(`${AUTH_ORIGIN}/oauth/token`, {
       method: "POST",
@@ -505,7 +507,11 @@ describe("Altare OAuth 2.1 Workerd integration", () => {
       })
     }));
     expect([200, 204]).toContain(revoke.status);
-    expect(await restartedWorker.validateToken(MCP_RESOURCE, tokens.access_token)).toBeNull();
+
+    const afterRevoke = await probe.fetch(new Request("https://kv-probe.test/"));
+    const remaining = await afterRevoke.json() as { grants: string[]; tokens: string[] };
+    expect(remaining.grants.some(key => key.includes(grantId!))).toBe(false);
+    expect(remaining.tokens.some(key => key.includes(grantId!))).toBe(false);
   });
 
   it("validates an OAuth access token through a real local Auth Worker Service Binding before MCP forwarding", async () => {

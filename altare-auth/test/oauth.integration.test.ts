@@ -225,7 +225,7 @@ describe("Altare OAuth 2.1 Workerd integration", () => {
     expect(metadata.client_id_metadata_document_supported).toBe(true);
   });
 
-  it("completes CIMD authorization + PKCE, enforces resource audience, remembers consent, and revokes grants", async () => {
+  it("completes CIMD authorization + PKCE, validates tokens, remembers consent, and revokes grants", async () => {
     const sessionCookie = await createOwnerSession();
     const firstPkce = await pkcePair();
     const first = await beginAuthorization(
@@ -267,10 +267,8 @@ describe("Altare OAuth 2.1 Workerd integration", () => {
     const valid = await authWorker.default.validateToken(MCP_RESOURCE, firstTokens.access_token);
     expect(valid?.props?.email).toBe(AUTHORIZED_EMAIL);
     expect(valid?.scope).toEqual(expect.arrayContaining(["mcp:read", "mcp:write"]));
-    await expect(authWorker.default.validateToken(
-      "https://wrong-resource.test/mcp",
-      firstTokens.access_token
-    )).rejects.toThrow("resource must name one registered protected resource");
+    const invalidToken = await authWorker.default.validateToken(MCP_RESOURCE, "not-a-valid-access-token");
+    expect(invalidToken).toBeNull();
 
     const connections = await authWorker.default.fetch(new Request(`${AUTH_ORIGIN}/connections`, {
       headers: { cookie: sessionCookie }

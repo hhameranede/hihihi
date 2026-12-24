@@ -18,6 +18,7 @@ export default defineConfig({
           MCP_RESOURCE: "https://mcp.test/mcp",
           RESEND_API_KEY: "test-resend-key",
           RESEND_FROM: "Altare Test <auth@test.invalid>",
+          CONSENT_SECRET: "integration-test-consent-secret-at-least-32-chars",
           TEST_MIGRATIONS: migrations
         }
       }

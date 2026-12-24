@@ -20,16 +20,16 @@ const AUTH_ORIGIN = "https://auth.test";
 const AUTHORIZED_EMAIL = "sameranede@gmail.com";
 const TEST_PASSWORD = "integration-test-password";
 
-async function issueSignupCsrf(): Promise<string> {
-  const response = await authWorker.default.fetch(`${AUTH_ORIGIN}/signup`);
+async function issueCsrf(path: string): Promise<string> {
+  const response = await authWorker.default.fetch(`${AUTH_ORIGIN}${path}`);
   expect(response.status).toBe(200);
   const html = await response.text();
   const token = /name="csrf_token" value="([^"]+)"/.exec(html)?.[1];
-  if (!token) throw new Error("Signup page did not issue a CSRF token");
+  if (!token) throw new Error(`Page ${path} did not issue a CSRF token`);
   return token;
 }
 
-function signupRequest(csrfToken: string): Request {
+function signupRequest(csrfToken: string, email = AUTHORIZED_EMAIL): Request {
   return new Request(`${AUTH_ORIGIN}/signup`, {
     method: "POST",
     headers: {
@@ -39,7 +39,7 @@ function signupRequest(csrfToken: string): Request {
     },
     body: new URLSearchParams({
       csrf_token: csrfToken,
-      email: AUTHORIZED_EMAIL,
+      email,
       password: TEST_PASSWORD
     })
   });
@@ -64,7 +64,7 @@ describe("Altare Auth Workerd + D1 integration", () => {
       Response.json({ id: "resend-test-message" })
     );
 
-    const csrf = await issueSignupCsrf();
+    const csrf = await issueCsrf("/signup");
     const first = await signup(csrf);
     expect(first.status).toBe(200);
     expect(await first.text()).toContain("Check your email");
@@ -79,13 +79,27 @@ describe("Altare Auth Workerd + D1 integration", () => {
     expect(user?.email).toBe(AUTHORIZED_EMAIL);
   });
 
+  it("rejects registration for every email outside the owner allowlist", async () => {
+    const csrf = await issueCsrf("/signup");
+    const response = await authWorker.default.fetch(
+      signupRequest(csrf, "unauthorized@example.com")
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.text()).toContain("restricted to the authorized account");
+    const users = await authEnv.AUTH_DB.prepare(
+      "SELECT COUNT(*) AS count FROM users"
+    ).first<{ count: number }>();
+    expect(users?.count).toBe(0);
+  });
+
   it("enforces the IP and email signup windows under concurrent requests", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(
       Response.json({ id: "resend-test-message" })
     );
 
     const tokens = await Promise.all(
-      Array.from({ length: 8 }, () => issueSignupCsrf())
+      Array.from({ length: 8 }, () => issueCsrf("/signup"))
     );
     const responses = await Promise.all(tokens.map(token => signup(token)));
     const statuses = responses.map(response => response.status);
@@ -109,7 +123,7 @@ describe("Altare Auth Workerd + D1 integration", () => {
       return Response.json({ id: "resend-test-message" });
     });
 
-    const csrf = await issueSignupCsrf();
+    const csrf = await issueCsrf("/signup");
     const created = await signup(csrf);
     expect(created.status).toBe(200);
     expect(verificationUrl).toBeDefined();
@@ -127,5 +141,75 @@ describe("Altare Auth Workerd + D1 integration", () => {
       "SELECT email_verified_at FROM users WHERE email=?"
     ).bind(AUTHORIZED_EMAIL).first<{ email_verified_at: string | null }>();
     expect(user?.email_verified_at).toBeTruthy();
+  });
+
+  it("creates, uses, and revokes a login session through the browser routes", async () => {
+    let verificationUrl: URL | undefined;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+      const payload = JSON.parse(String(init?.body)) as { html: string };
+      const href = /href="([^"]+)"/.exec(payload.html)?.[1];
+      if (!href) throw new Error("Resend payload did not contain a verification URL");
+      verificationUrl = new URL(href);
+      return Response.json({ id: "resend-test-message" });
+    });
+
+    const signupToken = await issueCsrf("/signup");
+    expect((await signup(signupToken)).status).toBe(200);
+    expect(verificationUrl).toBeDefined();
+    expect((await authWorker.default.fetch(verificationUrl!.toString())).status).toBe(200);
+
+    const loginToken = await issueCsrf("/login");
+    const login = await authWorker.default.fetch(new Request(`${AUTH_ORIGIN}/login`, {
+      method: "POST",
+      headers: {
+        origin: AUTH_ORIGIN,
+        "sec-fetch-site": "same-origin",
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      body: new URLSearchParams({
+        csrf_token: loginToken,
+        email: AUTHORIZED_EMAIL,
+        password: TEST_PASSWORD,
+        return_to: "/connections"
+      })
+    }));
+
+    expect(login.status).toBe(303);
+    expect(login.headers.get("location")).toContain("/connections");
+    const sessionCookie = login.headers.get("set-cookie")?.split(";")[0];
+    expect(sessionCookie).toMatch(/^altare_session=/);
+
+    const connections = await authWorker.default.fetch(new Request(
+      `${AUTH_ORIGIN}/connections`,
+      { headers: { cookie: sessionCookie! } }
+    ));
+    expect(connections.status).toBe(200);
+    expect(await connections.text()).toContain("Connected MCP clients");
+
+    const logoutToken = await issueCsrf("/logout");
+    const logout = await authWorker.default.fetch(new Request(`${AUTH_ORIGIN}/logout`, {
+      method: "POST",
+      headers: {
+        origin: AUTH_ORIGIN,
+        "sec-fetch-site": "same-origin",
+        cookie: sessionCookie!,
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      body: new URLSearchParams({ csrf_token: logoutToken })
+    }));
+    expect(logout.status).toBe(303);
+    expect(logout.headers.get("set-cookie")).toContain("Max-Age=0");
+
+    const afterLogout = await authWorker.default.fetch(new Request(
+      `${AUTH_ORIGIN}/connections`,
+      { headers: { cookie: sessionCookie! } }
+    ));
+    expect(afterLogout.status).toBe(302);
+    expect(afterLogout.headers.get("location")).toContain("/login");
+
+    const sessions = await authEnv.AUTH_DB.prepare(
+      "SELECT COUNT(*) AS count FROM auth_sessions"
+    ).first<{ count: number }>();
+    expect(sessions?.count).toBe(0);
   });
 });

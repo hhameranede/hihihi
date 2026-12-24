@@ -193,7 +193,15 @@ describe("Altare Auth Workerd + D1 integration", () => {
     expect(connections.status).toBe(200);
     expect(await connections.text()).toContain("Connected MCP clients");
 
-    const logoutToken = await issueCsrf("/logout");
+    const logoutPage = await authWorker.default.fetch(new Request(
+      `${AUTH_ORIGIN}/logout`,
+      { redirect: "manual", headers: { cookie: sessionCookie! } }
+    ));
+    expect(logoutPage.status).toBe(200);
+    const logoutHtml = await logoutPage.text();
+    const logoutToken = /name="csrf_token" value="([^"]+)"/.exec(logoutHtml)?.[1];
+    expect(logoutToken).toBeTruthy();
+
     const logout = await authWorker.default.fetch(new Request(`${AUTH_ORIGIN}/logout`, {
       method: "POST",
       redirect: "manual",
@@ -203,7 +211,7 @@ describe("Altare Auth Workerd + D1 integration", () => {
         cookie: sessionCookie!,
         "content-type": "application/x-www-form-urlencoded"
       },
-      body: new URLSearchParams({ csrf_token: logoutToken })
+      body: new URLSearchParams({ csrf_token: logoutToken! })
     }));
     expect(logout.status).toBe(303);
     expect(logout.headers.get("set-cookie")).toContain("Max-Age=0");

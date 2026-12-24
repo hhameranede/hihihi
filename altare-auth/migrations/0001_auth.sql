@@ -27,12 +27,3 @@ CREATE TABLE IF NOT EXISTS email_verification_tokens (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS email_verification_user_idx ON email_verification_tokens(user_id);
-
-CREATE TABLE IF NOT EXISTS oauth_consents (
-  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  client_id TEXT NOT NULL,
-  resource TEXT NOT NULL,
-  scopes_json TEXT NOT NULL,
-  updated_at TEXT NOT NULL,
-  PRIMARY KEY (user_id, client_id, resource)
-);

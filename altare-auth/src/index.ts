@@ -269,7 +269,16 @@ async function authorize(request: Request, env: Env) {
   const approved = await oauth.approveConsent(request, handle, {
     scope: data.getAll("scope").map(String).filter(scope => SCOPES.includes(scope)),
     ...(remember ? { remember } : {})
+  }).catch((error: unknown) => {
+    if (error instanceof AuthorizationError) return null;
+    throw error;
   });
+  if (!approved) {
+    return new Response("This authorization expired or was already used. Start again.", {
+      status: 400,
+      headers: { "cache-control": "no-store" }
+    });
+  }
   const approvedClient = await oauth.lookupClient(approved.request.clientId);
   const { redirectTo } = await oauth.completeAuthorization({
     request: approved.request,

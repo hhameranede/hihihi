@@ -417,6 +417,7 @@ describe("Altare OAuth 2.1 Workerd integration", () => {
     const tokens = await tokenResponse.json() as { access_token: string; scope: string };
 
     const upstreamFetch = vi.mocked(globalThis.fetch);
+    upstreamFetch.mockClear();
     upstreamFetch.mockResolvedValue(new Response("service-binding-upstream-accepted", { status: 202 }));
 
     const resourceServer = await import("../resource-server/src/index");

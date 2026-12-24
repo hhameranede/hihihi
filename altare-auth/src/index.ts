@@ -198,7 +198,7 @@ async function handleLogin(request: Request, env: Env) {
   if (!user.email_verified_at) return formError("Verify your email before signing in.");
   const session = await createSession(env,user.id);
   const requestedReturn = String(data.get("return_to") ?? "/");
-  let destination = new URL("/", request.url);
+  let destination = new URL("/connections", request.url);
   try {
     const candidate = new URL(requestedReturn, request.url);
     if (candidate.origin === new URL(request.url).origin && candidate.pathname === "/authorize") destination = candidate;
@@ -309,9 +309,7 @@ export default class AltareAuth extends WorkerEntrypoint<Env> {
         const created = new Date(grant.createdAt * 1000).toISOString();
         return `<li><p><strong>${escapeHtml(grant.metadata?.clientName ?? grant.clientId)}</strong></p><p>Scopes: ${escapeHtml(grant.scope.join(", "))}</p><p>Resource: ${escapeHtml(resource)}</p><p>Created: ${escapeHtml(created)}</p><form method="post" action="/connections/revoke">${csrfInput(csrf)}<input type="hidden" name="grant_id" value="${escapeHtml(grant.id)}"><button>Revoke access</button></form></li>`;
       }).join("");
-      return page("Connected MCP clients", grants.items.length
-        ? `<p>Review and revoke applications that have access to your account.</p><ul>${items}</ul>`
-        : "<p>No active OAuth connections.</p>");
+      return page("Connected MCP clients", `<p>Review and revoke applications that have access to your account.</p>${grants.items.length ? `<ul>${items}</ul>` : "<p>No active OAuth connections.</p>"}<p><a href="/logout">Sign out</a></p>`);
     }
     if (url.pathname === "/connections/revoke" && request.method === "POST") {
       if (!sameOrigin(request)) return json({error:"origin_rejected"},403);

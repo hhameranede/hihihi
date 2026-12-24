@@ -167,6 +167,7 @@ describe("Altare Auth Workerd + D1 integration", () => {
     const loginToken = await issueCsrf("/login");
     const login = await authWorker.default.fetch(new Request(`${AUTH_ORIGIN}/login`, {
       method: "POST",
+      redirect: "manual",
       headers: {
         origin: AUTH_ORIGIN,
         "sec-fetch-site": "same-origin",
@@ -195,6 +196,7 @@ describe("Altare Auth Workerd + D1 integration", () => {
     const logoutToken = await issueCsrf("/logout");
     const logout = await authWorker.default.fetch(new Request(`${AUTH_ORIGIN}/logout`, {
       method: "POST",
+      redirect: "manual",
       headers: {
         origin: AUTH_ORIGIN,
         "sec-fetch-site": "same-origin",
@@ -208,7 +210,7 @@ describe("Altare Auth Workerd + D1 integration", () => {
 
     const afterLogout = await authWorker.default.fetch(new Request(
       `${AUTH_ORIGIN}/connections`,
-      { headers: { cookie: sessionCookie! } }
+      { redirect: "manual", headers: { cookie: sessionCookie! } }
     ));
     expect(afterLogout.status).toBe(302);
     expect(afterLogout.headers.get("location")).toContain("/login");

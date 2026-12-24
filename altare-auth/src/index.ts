@@ -140,7 +140,7 @@ async function handleLogin(request: Request, env: Env) {
     const candidate = new URL(requestedReturn, request.url);
     if (candidate.origin === new URL(request.url).origin && candidate.pathname === "/authorize") destination = candidate;
   } catch {}
-  const response = Response.redirect(destination,303);
+  const response = Response.redirect(destination.toString(),303);
   response.headers.append("set-cookie",setSessionCookie(session));
   response.headers.set("cache-control","no-store");
   return response;
@@ -151,13 +151,13 @@ async function authorize(request: Request, env: Env) {
   try {
     authRequest = await oauth.parseAuthRequest(new Request(new URL(request.url), { method:"GET", headers: request.headers }));
   } catch (error) {
-    if (error instanceof AuthorizationError) return error.redirectTo ? Response.redirect(error.redirectTo,302) : new Response(error.description,{status:400});
+    if (error instanceof AuthorizationError) return error.redirectTo ? Response.redirect(error.redirectTo.toString(),302) : new Response(error.description,{status:400});
     throw error;
   }
   const user = await currentUser(request,env);
   if (!user) {
     const returnTo = encodeURIComponent(new URL(request.url).pathname + new URL(request.url).search);
-    return Response.redirect(new URL(`/login?return_to=${returnTo}`,request.url),302);
+    return Response.redirect(new URL(`/login?return_to=${returnTo}`,request.url).toString(),302);
   }
   const client = await oauth.lookupClient(authRequest.clientId);
   if (!client) return new Response("Unknown OAuth client",{status:400});
@@ -174,7 +174,7 @@ async function authorize(request: Request, env: Env) {
     scope: authRequest.scope.filter(scope => SCOPES.includes(scope)),
     props: { userId: user.id, email: user.email }
   });
-  return Response.redirect(redirectTo,302);
+  return Response.redirect(redirectTo.toString(),302);
 }
 
 export default class AltareAuth extends WorkerEntrypoint<Env> {

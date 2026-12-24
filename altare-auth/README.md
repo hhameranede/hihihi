@@ -37,8 +37,8 @@ The initial deployment is intentionally owner-only. `altare-auth/src/policy.ts` 
 
 ## Security review items before any deployment
 
-- Workerd/D1 integration tests now cover single-use CSRF replay, concurrent signup IP/email rate limits, and concurrent verification-token consumption (3/3 passing on exact-head CI).
-- Add Workerd coverage for session creation/expiry, logout invalidation, OAuth consent handles, remembered-consent cookies, KV grant persistence, standard token revocation, and `/connections` grant revocation.
+- Workerd/D1 integration tests cover single-use CSRF replay, non-allowlisted registration rejection, concurrent signup IP/email rate limits, concurrent verification-token consumption, and login/session/logout invalidation (5/5 passing on exact-code CI).
+- Add Workerd coverage for session expiry, OAuth consent handles, remembered-consent cookies, KV grant persistence, standard token revocation, and `/connections` grant revocation.
 - Review scopes against each MCP tool's read/write impact; implement per-tool mapping because MCP tool calls use POST for both reads and writes.
 - Review Resend delivery-failure/retry handling; add password reset, email resend, account deletion, session management, and security event audit.
 - The `oauth_consents` table remains in `migrations/0001_auth.sql` but is unused by the provider-managed grant flow. Decide whether to retain or remove it before applying the initial migration.
@@ -47,4 +47,4 @@ The initial deployment is intentionally owner-only. `altare-auth/src/policy.ts` 
 
 ## Status
 
-**Source-only; not deployed.** Exact-head GitHub Actions run [#51582867114](https://github.com/hhameranede/hihihi/actions/runs/51582867114) passed on `74fd6a6df03d5f88ea7de27092e5ccf38c04009e`: dependency install PASS, TypeScript PASS, Workerd/D1 integration 3/3 PASS, and `npm audit` 0 vulnerabilities. The tests use local Miniflare/Workerd D1 and do not touch remote databases. PR #7 remains Draft/Open/Unmerged. No staging/Production deployment, D1 migration/write, secrets, DNS, Cloudflare resources, Access policy, Portal, VPS, or permissions were changed.
+**Source-only; not deployed.** Exact-code GitHub Actions run [#51583720879](https://github.com/hhameranede/hihihi/actions/runs/51583720879) passed on `8517768ab28489181093011f6c4cb779d7874b5a`: dependency install PASS, TypeScript PASS, Workerd/D1 integration 5/5 PASS, and `npm audit` 0 vulnerabilities. Integration testing exposed a Workerd immutable-redirect-headers bug in login; fixed by constructing mutable redirect headers before setting the session cookie. The tests use local Miniflare/Workerd D1 and do not touch remote databases. PR #7 remains Draft/Open/Unmerged. No staging/Production deployment, D1 migration/write, secrets, DNS, Cloudflare resources, Access policy, Portal, VPS, or permissions were changed.

@@ -10,6 +10,7 @@ on:
       - "feat/altare-email-oauth-auth-20261224"
       - "feat/altare-single-account-allowlist-20261224"
       - "feat/altare-auth-csrf-rate-limit-atomic-verify-20261224"
+      - "feat/altare-service-binding-e2e-20261224"
     paths:
       - "altare-auth/**"
       - ".github/workflows/altare-auth-ci.yml"

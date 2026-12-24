@@ -184,14 +184,14 @@ export default class AltareAuth extends WorkerEntrypoint<Env> {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/health") return json({status:"ok",service:"altare-auth"});
-    if (url.pathname === "/signup" && request.method === "GET") return page("Create Altare account", '<form method="post"><label>Email</label><input type="email" name="email" required><label>Password (12+ characters)</label><input type="password" name="password" minlength="12" required><button>Create account</button></form><p><a href="/login">Sign in</a></p>');
+    if (url.pathname === "/signup" && request.method === "GET") return page("Create Altare account", '<p>Registration is restricted to the authorized account.</p><form method="post"><label>Authorized email</label><input type="email" name="email" value="sameranede@gmail.com" required><label>Password (12+ characters)</label><input type="password" name="password" minlength="12" required><button>Create account</button></form><p><a href="/login">Sign in</a></p>');
     if (url.pathname === "/signup" && request.method === "POST") return handleSignup(request,this.env);
     if (url.pathname === "/verify" && request.method === "GET") return handleVerify(url,this.env);
     if (url.pathname === "/login" && request.method === "GET") {
       const returnTo = url.searchParams.get("return_to") ?? "/";
       let safeReturn = "/";
       try { const candidate = new URL(returnTo, request.url); if (candidate.origin === url.origin && candidate.pathname === "/authorize") safeReturn = candidate.pathname + candidate.search; } catch {}
-      return page("Sign in to Altare", `<form method="post"><input type="hidden" name="return_to" value="${escapeHtml(safeReturn)}"><label>Email</label><input type="email" name="email" required><label>Password</label><input type="password" name="password" required><button>Sign in</button></form><p><a href="/signup">Create account</a></p>`);
+      return page("Sign in to Altare", `<p>Access is restricted to the authorized account.</p><form method="post"><input type="hidden" name="return_to" value="${escapeHtml(safeReturn)}"><label>Authorized email</label><input type="email" name="email" value="sameranede@gmail.com" required><label>Password</label><input type="password" name="password" required><button>Sign in</button></form><p><a href="/signup">Create account</a></p>`);
     }
     if (url.pathname === "/login" && request.method === "POST") return handleLogin(request,this.env);
     if (url.pathname === "/logout" && request.method === "POST") {
@@ -202,7 +202,9 @@ export default class AltareAuth extends WorkerEntrypoint<Env> {
     if (url.pathname === "/authorize") return authorize(request,this.env);
     return oauthServer(this.env).fetch(request,this.env,this.ctx);
   }
-  validateToken(resource: string, token: string) {
-    return oauthServer(this.env).validateToken(resource,token,this.env);
+  async validateToken(resource: string, token: string) {
+    const validated = await oauthServer(this.env).validateToken(resource,token,this.env);
+    if (!validated || !isAllowedMcpEmail(validated.props?.email)) return null;
+    return validated;
   }
 }

@@ -1,0 +1,331 @@
+import { env, exports } from "cloudflare:workers";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+type OAuthTestEnv = {
+  AUTH_DB: D1Database;
+  TEST_MIGRATIONS: import("@cloudflare/vitest-plugin").D1Migration[];
+};
+
+type AuthWorkerExports = {
+  default: {
+    fetch(request: Request | string | URL): Promise<Response>;
+    validateToken(
+      resource: string,
+      token: string
+    ): Promise<{
+      props?: { userId?: string; email?: string };
+      scope?: string[];
+      audience?: string;
+    } | null>;
+  };
+};
+
+const authEnv = env as unknown as OAuthTestEnv;
+const authWorker = exports as unknown as AuthWorkerExports;
+const AUTH_ORIGIN = "https://auth.test";
+const AUTHORIZED_EMAIL = "sameranede@gmail.com";
+const TEST_PASSWORD = "integration-test-password";
+const MCP_RESOURCE = "https://mcp.test/mcp";
+const CLIENT_ID = "https://client.test/oauth-client.json";
+const REDIRECT_URI = "https://client.test/callback";
+
+function cookiePairs(response: Response): string[] {
+  const headers = response.headers as Headers & { getSetCookie?: () => string[] };
+  const values = headers.getSetCookie?.() ?? [response.headers.get("set-cookie") ?? ""];
+  return values
+    .map(value => value.split(";")[0]?.trim() ?? "")
+    .filter(value => value.length > 0 && !value.endsWith("="));
+}
+
+function cookieHeader(...groups: string[][]): string {
+  return groups.flat().join("; ");
+}
+
+function csrfFrom(html: string): string {
+  const token = /name="csrf_token" value="([^"]+)"/.exec(html)?.[1];
+  if (!token) throw new Error("Expected a CSRF token in the HTML response");
+  return token;
+}
+
+function randomBase64Url(bytes = 32): string {
+  const data = crypto.getRandomValues(new Uint8Array(bytes));
+  return btoa(String.fromCharCode(...data))
+    .replace(/\\+/g, "-")
+    .replace(/\\//g, "_")
+    .replace(/=+$/g, "");
+}
+
+async function pkcePair() {
+  const verifier = randomBase64Url(48);
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+  const challenge = btoa(String.fromCharCode(...new Uint8Array(digest)))
+    .replace(/\\+/g, "-")
+    .replace(/\\//g, "_")
+    .replace(/=+$/g, "");
+  return { verifier, challenge };
+}
+
+async function createOwnerSession() {
+  let verificationUrl: URL | undefined;
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const url = input instanceof Request ? input.url : String(input);
+    if (url === "https://api.resend.com/emails") {
+      const payload = JSON.parse(String(init?.body)) as { html: string };
+      const href = /href="([^"]+)"/.exec(payload.html)?.[1];
+      if (!href) throw new Error("Resend payload did not contain a verification URL");
+      verificationUrl = new URL(href);
+      return Response.json({ id: "resend-test-message" });
+    }
+    if (url === CLIENT_ID) {
+      return Response.json({
+        client_id: CLIENT_ID,
+        client_name: "Altare OAuth Integration Client",
+        redirect_uris: [REDIRECT_URI],
+        grant_types: ["authorization_code", "refresh_token"],
+        response_types: ["code"],
+        token_endpoint_auth_method: "none"
+      }, { headers: { "content-type": "application/json" } });
+    }
+    return new Response("Unexpected outbound request in isolated OAuth test", { status: 502 });
+  });
+
+  const signupPage = await authWorker.default.fetch(`${AUTH_ORIGIN}/signup`);
+  const signupToken = csrfFrom(await signupPage.text());
+  const signup = await authWorker.default.fetch(new Request(`${AUTH_ORIGIN}/signup`, {
+    method: "POST",
+    headers: {
+      origin: AUTH_ORIGIN,
+      "sec-fetch-site": "same-origin",
+      "content-type": "application/x-www-form-urlencoded"
+    },
+    body: new URLSearchParams({
+      csrf_token: signupToken,
+      email: AUTHORIZED_EMAIL,
+      password: TEST_PASSWORD
+    })
+  }));
+  expect(signup.status).toBe(200);
+  expect(verificationUrl).toBeDefined();
+
+  const verification = await authWorker.default.fetch(verificationUrl!.toString());
+  expect(verification.status).toBe(200);
+  expect(await verification.text()).toContain("Email verified");
+
+  const loginPage = await authWorker.default.fetch(`${AUTH_ORIGIN}/login`);
+  const loginToken = csrfFrom(await loginPage.text());
+  const login = await authWorker.default.fetch(new Request(`${AUTH_ORIGIN}/login`, {
+    method: "POST",
+    redirect: "manual",
+    headers: {
+      origin: AUTH_ORIGIN,
+      "sec-fetch-site": "same-origin",
+      "content-type": "application/x-www-form-urlencoded"
+    },
+    body: new URLSearchParams({
+      csrf_token: loginToken,
+      email: AUTHORIZED_EMAIL,
+      password: TEST_PASSWORD,
+      return_to: "/connections"
+    })
+  }));
+  expect(login.status).toBe(303);
+  const sessionCookie = cookiePairs(login).find(value => value.startsWith("altare_session="));
+  expect(sessionCookie).toBeTruthy();
+  return sessionCookie!;
+}
+
+async function beginAuthorization(sessionCookie: string, state: string, verifier: string, challenge: string, extraCookies: string[] = []) {
+  const authorizeUrl = new URL(`${AUTH_ORIGIN}/authorize`);
+  authorizeUrl.searchParams.set("response_type", "code");
+  authorizeUrl.searchParams.set("client_id", CLIENT_ID);
+  authorizeUrl.searchParams.set("redirect_uri", REDIRECT_URI);
+  authorizeUrl.searchParams.set("scope", "mcp:read mcp:write");
+  authorizeUrl.searchParams.set("state", state);
+  authorizeUrl.searchParams.set("code_challenge", challenge);
+  authorizeUrl.searchParams.set("code_challenge_method", "S256");
+  authorizeUrl.searchParams.set("resource", MCP_RESOURCE);
+
+  const consentPage = await authWorker.default.fetch(new Request(authorizeUrl, {
+    headers: { cookie: cookieHeader([sessionCookie], extraCookies) },
+    redirect: "manual"
+  }));
+  return { consentPage, authorizeUrl };
+}
+
+async function approveConsent(sessionCookie: string, consentPage: Response) {
+  const html = await consentPage.text();
+  const handle = /name="handle" value="([^"]+)"/.exec(html)?.[1];
+  if (!handle) throw new Error("OAuth consent handle was not rendered");
+  const csrf = csrfFrom(html);
+  const consentCookies = cookiePairs(consentPage);
+  const response = await authWorker.default.fetch(new Request(`${AUTH_ORIGIN}/authorize`, {
+    method: "POST",
+    redirect: "manual",
+    headers: {
+      origin: AUTH_ORIGIN,
+      "sec-fetch-site": "same-origin",
+      cookie: cookieHeader([sessionCookie], consentCookies),
+      "content-type": "application/x-www-form-urlencoded"
+    },
+    body: new URLSearchParams([
+      ["csrf_token", csrf],
+      ["handle", handle],
+      ["decision", "allow"],
+      ["scope", "mcp:read"],
+      ["scope", "mcp:write"]
+    ])
+  }));
+  expect(response.status).toBe(302);
+  const location = response.headers.get("location");
+  if (!location) throw new Error("OAuth consent did not redirect to the client");
+  return { response, location: new URL(location), rememberedCookies: cookiePairs(response) };
+}
+
+async function exchangeAuthorizationCode(code: string, verifier: string) {
+  return authWorker.default.fetch(new Request(`${AUTH_ORIGIN}/token`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "authorization_code",
+      client_id: CLIENT_ID,
+      code,
+      redirect_uri: REDIRECT_URI,
+      code_verifier: verifier,
+      resource: MCP_RESOURCE
+    })
+  }));
+}
+
+describe("Altare OAuth 2.1 Workerd integration", () => {
+  beforeEach(async () => {
+    await applyD1Migrations(authEnv.AUTH_DB, authEnv.TEST_MIGRATIONS);
+  });
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await reset();
+  });
+
+  it("publishes authorization-server metadata with PKCE S256 and the owner MCP scopes", async () => {
+    const response = await authWorker.default.fetch(
+      `${AUTH_ORIGIN}/.well-known/oauth-authorization-server`
+    );
+    expect(response.status).toBe(200);
+    const metadata = await response.json() as Record<string, unknown>;
+    expect(metadata.issuer).toBe(AUTH_ORIGIN);
+    expect(metadata.authorization_endpoint).toBe(`${AUTH_ORIGIN}/authorize`);
+    expect(metadata.token_endpoint).toBe(`${AUTH_ORIGIN}/token`);
+    expect(metadata.revocation_endpoint).toBe(`${AUTH_ORIGIN}/revoke`);
+    expect(metadata.code_challenge_methods_supported).toContain("S256");
+    expect(metadata.scopes_supported).toEqual(expect.arrayContaining(["mcp:read", "mcp:write"]));
+    expect(metadata.client_id_metadata_document_supported).toBe(true);
+  });
+
+  it("completes CIMD authorization + PKCE, enforces resource audience, remembers consent, and revokes grants", async () => {
+    const sessionCookie = await createOwnerSession();
+    const firstPkce = await pkcePair();
+    const first = await beginAuthorization(
+      sessionCookie,
+      "oauth-state-first",
+      firstPkce.verifier,
+      firstPkce.challenge
+    );
+    expect(first.consentPage.status).toBe(200);
+    const firstHtml = await first.consentPage.text();
+    expect(firstHtml).toContain("Altare OAuth Integration Client");
+    expect(firstHtml).toContain("mcp:read");
+    expect(firstHtml).toContain("mcp:write");
+    const approved = await approveConsent(sessionCookie, new Response(firstHtml, {
+      status: first.consentPage.status,
+      headers: first.consentPage.headers
+    }));
+    expect(approved.location.origin).toBe("https://client.test");
+    expect(approved.location.pathname).toBe("/callback");
+    expect(approved.location.searchParams.get("state")).toBe("oauth-state-first");
+    const firstCode = approved.location.searchParams.get("code");
+    expect(firstCode).toBeTruthy();
+
+    const firstTokenResponse = await exchangeAuthorizationCode(firstCode!, firstPkce.verifier);
+    expect(firstTokenResponse.status).toBe(200);
+    const firstTokens = await firstTokenResponse.json() as {
+      access_token: string;
+      token_type: string;
+      expires_in: number;
+      scope: string;
+      refresh_token?: string;
+    };
+    expect(firstTokens.access_token).toBeTruthy();
+    expect(firstTokens.token_type.toLowerCase()).toBe("bearer");
+    expect(firstTokens.expires_in).toBeGreaterThan(0);
+    expect(firstTokens.scope).toContain("mcp:read");
+    expect(firstTokens.scope).toContain("mcp:write");
+
+    const valid = await authWorker.default.validateToken(MCP_RESOURCE, firstTokens.access_token);
+    expect(valid?.props?.email).toBe(AUTHORIZED_EMAIL);
+    expect(valid?.scope).toEqual(expect.arrayContaining(["mcp:read", "mcp:write"]));
+    const wrongAudience = await authWorker.default.validateToken(
+      "https://wrong-resource.test/mcp",
+      firstTokens.access_token
+    );
+    expect(wrongAudience).toBeNull();
+
+    const connections = await authWorker.default.fetch(new Request(`${AUTH_ORIGIN}/connections`, {
+      headers: { cookie: sessionCookie }
+    }));
+    expect(connections.status).toBe(200);
+    const connectionsHtml = await connections.text();
+    expect(connectionsHtml).toContain("Altare OAuth Integration Client");
+    const grantId = /name="grant_id" value="([^"]+)"/.exec(connectionsHtml)?.[1];
+    expect(grantId).toBeTruthy();
+    const revokeCsrf = csrfFrom(connectionsHtml);
+    const revoke = await authWorker.default.fetch(new Request(
+      `${AUTH_ORIGIN}/connections/revoke`,
+      {
+        method: "POST",
+        redirect: "manual",
+        headers: {
+          origin: AUTH_ORIGIN,
+          "sec-fetch-site": "same-origin",
+          cookie: sessionCookie,
+          "content-type": "application/x-www-form-urlencoded"
+        },
+        body: new URLSearchParams({ csrf_token: revokeCsrf, grant_id: grantId! })
+      }
+    ));
+    expect(revoke.status).toBe(303);
+    expect(await authWorker.default.validateToken(MCP_RESOURCE, firstTokens.access_token)).toBeNull();
+
+    // A remembered approval for the same browser, client, resource and scopes should skip the consent page.
+    const secondPkce = await pkcePair();
+    const second = await beginAuthorization(
+      sessionCookie,
+      "oauth-state-remembered",
+      secondPkce.verifier,
+      secondPkce.challenge,
+      approved.rememberedCookies
+    );
+    expect(second.consentPage.status).toBe(302);
+    const rememberedRedirect = new URL(second.consentPage.headers.get("location")!);
+    expect(rememberedRedirect.searchParams.get("state")).toBe("oauth-state-remembered");
+    const secondCode = rememberedRedirect.searchParams.get("code");
+    expect(secondCode).toBeTruthy();
+
+    const secondTokenResponse = await exchangeAuthorizationCode(secondCode!, secondPkce.verifier);
+    expect(secondTokenResponse.status).toBe(200);
+    const secondTokens = await secondTokenResponse.json() as { access_token: string };
+    expect((await authWorker.default.validateToken(MCP_RESOURCE, secondTokens.access_token))?.props?.email)
+      .toBe(AUTHORIZED_EMAIL);
+
+    const standardRevoke = await authWorker.default.fetch(new Request(`${AUTH_ORIGIN}/revoke`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        token: secondTokens.access_token,
+        token_type_hint: "access_token",
+        client_id: CLIENT_ID
+      })
+    }));
+    expect([200, 204]).toContain(standardRevoke.status);
+    expect(await authWorker.default.validateToken(MCP_RESOURCE, secondTokens.access_token)).toBeNull();
+  });
+});

@@ -1,6 +1,7 @@
 import { AuthorizationError, OAuthAuthorizationServer, type AuthRequest } from "@cloudflare/workers-oauth-provider";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { isAllowedMcpEmail } from "./policy";
+import { isTrustedFormOrigin } from "./security";
 
 interface Env {
   AUTH_DB: D1Database;
@@ -85,10 +86,11 @@ function page(title: string, content: string) {
 function formError(message: string) { return page("Altare account", `<p>${escapeHtml(message)}</p><p><a href="/signup">Create account</a> · <a href="/login">Sign in</a></p>`); }
 function validEmail(email: string) { return email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email); }
 function sameOrigin(request: Request) {
-  const origin = request.headers.get("origin");
-  if (!origin || origin !== new URL(request.url).origin) return false;
-  const fetchSite = request.headers.get("sec-fetch-site");
-  return !fetchSite || fetchSite === "same-origin";
+  return isTrustedFormOrigin(
+    request.url,
+    request.headers.get("origin"),
+    request.headers.get("sec-fetch-site")
+  );
 }
 async function issueCsrfToken(env: Env, purpose: string) {
   const token = randomToken();

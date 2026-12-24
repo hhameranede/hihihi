@@ -404,7 +404,11 @@ describe("Altare OAuth 2.1 Workerd integration", () => {
     );
     expect(authorization.consentPage.status).toBe(200);
 
-    const approved = await approveConsent(sessionCookie, authorization.consentPage);
+    const consentHtml = await authorization.consentPage.text();
+    const approved = await approveConsent(sessionCookie, new Response(consentHtml, {
+      status: authorization.consentPage.status,
+      headers: authorization.consentPage.headers
+    }));
     const code = approved.location.searchParams.get("code");
     expect(code).toBeTruthy();
 

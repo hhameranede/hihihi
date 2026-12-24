@@ -134,7 +134,13 @@ async function handleLogin(request: Request, env: Env) {
   if (!user || actual !== user.password_hash) return formError("Email or password is incorrect.");
   if (!user.email_verified_at) return formError("Verify your email before signing in.");
   const session = await createSession(env,user.id);
-  const response = Response.redirect(new URL("/",request.url),303);
+  const requestedReturn = String(data.get("return_to") ?? "/");
+  let destination = new URL("/", request.url);
+  try {
+    const candidate = new URL(requestedReturn, request.url);
+    if (candidate.origin === new URL(request.url).origin && candidate.pathname === "/authorize") destination = candidate;
+  } catch {}
+  const response = Response.redirect(destination,303);
   response.headers.append("set-cookie",setSessionCookie(session));
   response.headers.set("cache-control","no-store");
   return response;
@@ -178,7 +184,12 @@ export default class AltareAuth extends WorkerEntrypoint<Env> {
     if (url.pathname === "/signup" && request.method === "GET") return page("Create Altare account", '<form method="post"><label>Email</label><input type="email" name="email" required><label>Password (12+ characters)</label><input type="password" name="password" minlength="12" required><button>Create account</button></form><p><a href="/login">Sign in</a></p>');
     if (url.pathname === "/signup" && request.method === "POST") return handleSignup(request,this.env);
     if (url.pathname === "/verify" && request.method === "GET") return handleVerify(url,this.env);
-    if (url.pathname === "/login" && request.method === "GET") return page("Sign in to Altare", '<form method="post"><label>Email</label><input type="email" name="email" required><label>Password</label><input type="password" name="password" required><button>Sign in</button></form><p><a href="/signup">Create account</a></p>');
+    if (url.pathname === "/login" && request.method === "GET") {
+      const returnTo = url.searchParams.get("return_to") ?? "/";
+      let safeReturn = "/";
+      try { const candidate = new URL(returnTo, request.url); if (candidate.origin === url.origin && candidate.pathname === "/authorize") safeReturn = candidate.pathname + candidate.search; } catch {}
+      return page("Sign in to Altare", `<form method="post"><input type="hidden" name="return_to" value="${escapeHtml(safeReturn)}"><label>Email</label><input type="email" name="email" required><label>Password</label><input type="password" name="password" required><button>Sign in</button></form><p><a href="/signup">Create account</a></p>`);
+    }
     if (url.pathname === "/login" && request.method === "POST") return handleLogin(request,this.env);
     if (url.pathname === "/logout" && request.method === "POST") {
       const token = cookie(request,"altare_session");

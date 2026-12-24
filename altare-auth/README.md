@@ -8,6 +8,9 @@ This is an isolated implementation area. It does **not** replace the current Alt
 - **Single-account allowlist:** only `sameranede@gmail.com` may register, sign in, hold an active session, or complete OAuth authorization. The policy is enforced in the Auth Worker, not only in the HTML form; non-allowlisted sessions are rejected.
 - Password hashing with PBKDF2-SHA-256 (310,000 iterations) and per-user random salts.
 - Hashed, opaque session identifiers in D1; Secure/HttpOnly/SameSite=Lax cookies.
+- Purpose-bound, single-use 15-minute CSRF tokens on signup, login, logout, and OAuth consent; state-changing forms require an exact same-origin `Origin` header.
+- D1-backed IP and email rate limits: signup 5/IP/hour and 3/email/hour; login 20/IP/15 minutes and 10/email/15 minutes.
+- Conditional atomic verification-token claiming inside a D1 batch; concurrent attempts cannot both claim the same token.
 - Single-use, hashed email-verification tokens with a 24-hour expiry.
 - OAuth 2.1 authorization using Cloudflare's `@cloudflare/workers-oauth-provider`.
 - Authorization Code + PKCE, resource indication, client metadata validation, token/revocation/discovery endpoints supplied by the OAuth library.
@@ -24,7 +27,7 @@ The initial deployment is intentionally owner-only. `altare-auth/src/policy.ts` 
 ## Staging setup (not performed)
 
 1. Create a dedicated staging D1 database and KV namespace. Never reuse Production resources.
-2. Set the D1 and KV IDs in `wrangler.jsonc`; apply `migrations/0001_auth.sql`.
+2. Set the D1 and KV IDs in `wrangler.jsonc`; apply `migrations/0001_auth.sql` and `migrations/0002_csrf_and_rate_limits.sql` in order.
 3. Add the Worker secret `RESEND_API_KEY` using a dedicated Resend key with sending-only scope.
 4. Configure `RESEND_FROM` to a sender on a verified domain owned for Altare. The current placeholder is intentionally non-sendable.
 5. Set `OAUTH_ISSUER` to the final HTTPS staging origin and `MCP_RESOURCE` to the exact MCP resource URI.
@@ -33,10 +36,10 @@ The initial deployment is intentionally owner-only. `altare-auth/src/policy.ts` 
 
 ## Security review items before any deployment
 
-- Add CSRF protection (synchronizer token) to signup, login, logout, and consent forms. This is a release blocker; same-origin checking alone is not sufficient.
-- Add login/signup rate limiting, abuse controls, password reset, email resend, account deletion, session management, and security event audit.
+- Review CSRF token lifecycle, expiry, and D1 storage behavior in Workerd integration tests.
+- Review rate-limit behavior under concurrent load and add periodic cleanup for expired buckets; add abuse controls, password reset, email resend, account deletion, session management, and security event audit.
 - Add durable OAuth consent persistence/revocation UX and review scopes against each MCP tool's read/write impact.
-- Review D1 batch atomicity and concurrent verification-token consumption.
+- Verify the conditional verification-token claim under concurrent Workerd/D1 requests.
 - Add unit and workerd end-to-end tests for registration, verification, session expiry, OAuth discovery, PKCE, consent, token validation, revocation, and cross-resource rejection.
 - Set a dedicated sender domain and confirm Resend domain ownership.
 - Perform independent security review before production use.

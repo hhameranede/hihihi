@@ -107,6 +107,7 @@ async function createOwnerSession() {
   }));
   expect(signup.status).toBe(200);
   expect(verificationUrl).toBeDefined();
+  expect(verificationUrl!.origin).toBe(AUTH_ORIGIN);
 
   const verification = await authWorker.default.fetch(verificationUrl!.toString());
   expect(verification.status).toBe(200);
@@ -183,7 +184,7 @@ async function approveConsent(sessionCookie: string, consentPage: Response) {
 }
 
 async function exchangeAuthorizationCode(code: string, verifier: string) {
-  return authWorker.default.fetch(new Request(`${AUTH_ORIGIN}/token`, {
+  return authWorker.default.fetch(new Request(`${AUTH_ORIGIN}/oauth/token`, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
@@ -215,8 +216,8 @@ describe("Altare OAuth 2.1 Workerd integration", () => {
     const metadata = await response.json() as Record<string, unknown>;
     expect(metadata.issuer).toBe(AUTH_ORIGIN);
     expect(metadata.authorization_endpoint).toBe(`${AUTH_ORIGIN}/authorize`);
-    expect(metadata.token_endpoint).toBe(`${AUTH_ORIGIN}/token`);
-    expect(metadata.revocation_endpoint).toBe(`${AUTH_ORIGIN}/revoke`);
+    expect(metadata.token_endpoint).toBe(`${AUTH_ORIGIN}/oauth/token`);
+    expect(metadata.revocation_endpoint).toBe(`${AUTH_ORIGIN}/oauth/token`);
     expect(metadata.code_challenge_methods_supported).toContain("S256");
     expect(metadata.scopes_supported).toEqual(expect.arrayContaining(["mcp:read", "mcp:write"]));
     expect(metadata.client_id_metadata_document_supported).toBe(true);

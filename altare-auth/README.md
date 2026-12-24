@@ -37,14 +37,14 @@ The initial deployment is intentionally owner-only. `altare-auth/src/policy.ts` 
 
 ## Security review items before any deployment
 
-- Review CSRF token lifecycle, expiry, and D1 storage behavior in Workerd integration tests.
-- Review rate-limit behavior under concurrent load; add abuse controls, password reset, email resend, account deletion, session management, and security event audit. Expired CSRF/rate-limit records are currently cleaned during form-token issuance and auth attempts.
-- Add Workerd integration coverage for provider consent handles, remembered-consent cookies, KV grant persistence, standard token revocation, and `/connections` grant revocation. Review scopes against each MCP tool's read/write impact.
-- Verify the conditional verification-token claim under concurrent Workerd/D1 requests.
-- Add unit and workerd end-to-end tests for registration, verification, session expiry, OAuth discovery, PKCE, consent, token validation, revocation, and cross-resource rejection.
+- Workerd/D1 integration tests now cover single-use CSRF replay, concurrent signup IP/email rate limits, and concurrent verification-token consumption (3/3 passing on exact-head CI).
+- Add Workerd coverage for session creation/expiry, logout invalidation, OAuth consent handles, remembered-consent cookies, KV grant persistence, standard token revocation, and `/connections` grant revocation.
+- Review scopes against each MCP tool's read/write impact; implement per-tool mapping because MCP tool calls use POST for both reads and writes.
+- Review Resend delivery-failure/retry handling; add password reset, email resend, account deletion, session management, and security event audit.
+- The `oauth_consents` table remains in `migrations/0001_auth.sql` but is unused by the provider-managed grant flow. Decide whether to retain or remove it before applying the initial migration.
 - Set a dedicated sender domain and confirm Resend domain ownership.
 - Perform independent security review before production use.
 
 ## Status
 
-**Source scaffold with partial hardening — exact-code CI run [#51582117571](https://github.com/hhameranede/hihihi/actions/runs/51582117571) passed on `47aa735fda6c7ec36ea1c1aeb608ceda79d54f30`: TypeScript PASS, 15 unit tests PASS, and `npm audit` found 0 vulnerabilities after upgrading Vitest to 5.1.2.** CSRF, strict request-origin checks, signup/login rate limits, atomic verification-token claims, provider-bound OAuth consent, and grant revocation UI are implemented in source. Workerd/D1 integration and concurrency tests remain required. The latest PR head is an empty follow-up commit with no source changes. The resource-server adapter is not connected to a deployed staging Auth Worker or MCP origin. No migrations have been applied and no secrets, DNS, Cloudflare resources, Access policy, or Production state are changed by this branch.
+**Source-only; not deployed.** Exact-head GitHub Actions run [#51582867114](https://github.com/hhameranede/hihihi/actions/runs/51582867114) passed on `74fd6a6df03d5f88ea7de27092e5ccf38c04009e`: dependency install PASS, TypeScript PASS, Workerd/D1 integration 3/3 PASS, and `npm audit` 0 vulnerabilities. The tests use local Miniflare/Workerd D1 and do not touch remote databases. PR #7 remains Draft/Open/Unmerged. No staging/Production deployment, D1 migration/write, secrets, DNS, Cloudflare resources, Access policy, Portal, VPS, or permissions were changed.

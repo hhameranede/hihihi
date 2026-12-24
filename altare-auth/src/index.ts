@@ -270,10 +270,11 @@ async function authorize(request: Request, env: Env) {
     scope: data.getAll("scope").map(String).filter(scope => SCOPES.includes(scope)),
     ...(remember ? { remember } : {})
   });
+  const approvedClient = await oauth.lookupClient(approved.request.clientId);
   const { redirectTo } = await oauth.completeAuthorization({
     request: approved.request,
     userId: user.id,
-    metadata: {},
+    metadata: { clientName: approvedClient?.clientName ?? approved.request.clientId },
     scope: approved.request.scope.filter(scope => SCOPES.includes(scope)),
     props: { userId: user.id, email: user.email }
   });

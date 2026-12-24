@@ -6,7 +6,7 @@
   "workers_dev": true,
   "vars": {
     "OAUTH_ISSUER": "https://altare-auth-staging.example.workers.dev",
-    "MCP_RESOURCE": "https://altare.movyza.sbs/mcp",
+    "MCP_RESOURCE": "https://altare-mcp-resource-staging.example.workers.dev/mcp",
     "RESEND_FROM": "Altare <auth@example.invalid>"
   },
   "d1_databases": [

@@ -8,10 +8,14 @@ This is an isolated implementation area. It does **not** replace the current Alt
 - **Single-account allowlist:** only `sameranede@gmail.com` may register, sign in, hold an active session, or complete OAuth authorization. The policy is enforced in the Auth Worker, not only in the HTML form; non-allowlisted sessions are rejected.
 - Password hashing with PBKDF2-SHA-256 (310,000 iterations) and per-user random salts.
 - Hashed, opaque session identifiers in D1; Secure/HttpOnly/SameSite=Lax cookies.
+- Purpose-bound, single-use 15-minute CSRF tokens on signup, login, logout, and OAuth consent; state-changing forms require an exact same-origin `Origin` header.
+- D1-backed IP and email rate limits: signup 5/IP/hour and 3/email/hour; login 20/IP/15 minutes and 10/email/15 minutes.
+- Conditional atomic verification-token claiming inside a D1 batch; concurrent attempts cannot both claim the same token.
 - Single-use, hashed email-verification tokens with a 24-hour expiry.
 - OAuth 2.1 authorization using Cloudflare's `@cloudflare/workers-oauth-provider`.
 - Authorization Code + PKCE, resource indication, client metadata validation, token/revocation/discovery endpoints supplied by the OAuth library.
-- User consent before issuing a token; `mcp:read` and `mcp:write` scopes.
+- Provider-managed OAuth consent handles bound to the initiating browser, plus optional 30-day remembered consent when `CONSENT_SECRET` is provisioned; `mcp:read` and `mcp:write` scopes.
+- OAuth grants and token lifecycle stored by the provider in `OAUTH_KV`; the standard revocation endpoint is provider-managed, and `/connections` lists the signed-in user's grants with a CSRF-protected revoke action.
 
 ## Important architecture boundary
 
@@ -24,8 +28,8 @@ The initial deployment is intentionally owner-only. `altare-auth/src/policy.ts` 
 ## Staging setup (not performed)
 
 1. Create a dedicated staging D1 database and KV namespace. Never reuse Production resources.
-2. Set the D1 and KV IDs in `wrangler.jsonc`; apply `migrations/0001_auth.sql`.
-3. Add the Worker secret `RESEND_API_KEY` using a dedicated Resend key with sending-only scope.
+2. Set the D1 and KV IDs in `wrangler.jsonc`; apply `migrations/0001_auth.sql` and `migrations/0002_csrf_and_rate_limits.sql` in order.
+3. Add the Worker secret `RESEND_API_KEY` using a dedicated Resend key with sending-only scope. Optionally add `CONSENT_SECRET` (at least 32 random characters) to enable browser-bound remembered consent.
 4. Configure `RESEND_FROM` to a sender on a verified domain owned for Altare. The current placeholder is intentionally non-sendable.
 5. Set `OAUTH_ISSUER` to the final HTTPS staging origin and `MCP_RESOURCE` to the exact MCP resource URI.
 6. Install dependencies, run typecheck/tests, and deploy only to an isolated staging Worker after explicit approval.
@@ -33,14 +37,16 @@ The initial deployment is intentionally owner-only. `altare-auth/src/policy.ts` 
 
 ## Security review items before any deployment
 
-- Add CSRF protection (synchronizer token) to signup, login, logout, and consent forms. This is a release blocker; same-origin checking alone is not sufficient.
-- Add login/signup rate limiting, abuse controls, password reset, email resend, account deletion, session management, and security event audit.
-- Add durable OAuth consent persistence/revocation UX and review scopes against each MCP tool's read/write impact.
-- Review D1 batch atomicity and concurrent verification-token consumption.
-- Add unit and workerd end-to-end tests for registration, verification, session expiry, OAuth discovery, PKCE, consent, token validation, revocation, and cross-resource rejection.
+- Workerd/D1 integration tests cover single-use CSRF replay, non-allowlisted registration rejection, concurrent signup IP/email rate limits, concurrent verification-token consumption, login/session/logout invalidation, and expired-session denial.
+- OAuth Workerd integration tests cover authorization-server discovery, CIMD client metadata, Authorization Code + PKCE S256, consent approval, remembered consent, consumed-consent-handle replay rejection, access-token validation, registered-resource enforcement, provider KV grant listing, `/connections` grant revocation, and standard RFC 7009 revocation.
+- Resource Server Workerd integration tests cover RFC 9728 protected-resource metadata, anonymous and invalid-token challenges, audience mismatch rejection, conservative write-scope enforcement, and forwarding with the Authorization header removed and dedicated Access service-token headers applied. The upstream fetch is mocked; no real MCP upstream is contacted.
+- Remaining tests: consent-handle expiry, grant durability across isolate restart, and a real local Service Binding integration between the Auth Worker and Resource Server.
+- Review scopes against each MCP tool's read/write impact; implement per-tool mapping because MCP tool calls use POST for both reads and writes.
+- Review Resend delivery-failure/retry handling; add password reset, email resend, account deletion, session management, and security event audit.
+- The `oauth_consents` table remains in `migrations/0001_auth.sql` but is unused by the provider-managed grant flow. Decide whether to retain or remove it before applying the initial migration.
 - Set a dedicated sender domain and confirm Resend domain ownership.
 - Perform independent security review before production use.
 
 ## Status
 
-**Source scaffold only — not typechecked, tested, or deployed.** The resource-server adapter is included but not yet connected to a deployed staging Auth Worker or MCP origin. No secrets, DNS, Cloudflare resources, Access policy, or Production state are changed by this branch.
+**Source-only; not deployed.** Exact latest PR-head GitHub Actions run [#51586159480](https://github.com/hhameranede/hihihi/actions/runs/51586159480) passed on `f030d66e40ecc641a7985abbc0b6fe221b375a99`: dependency installation PASS, TypeScript PASS, Workerd integration **10/10 tests PASS across 3 files**, and `npm audit` 0 vulnerabilities. The suite covers local D1/Workerd Auth (including expired-session denial), OAuth discovery + CIMD + PKCE + consent + remembered consent + consumed-handle replay rejection + token/grant revocation, and the Resource Server challenge/audience/scope/forwarding path using a mocked validator and mocked upstream. No remote D1/KV, staging Worker, or real MCP upstream was contacted. Earlier integration tests exposed and fixed an immutable login redirect-header bug and a missing client display name in stored OAuth grant metadata. PR #7 remains Draft/Open/Unmerged. No staging/Production deployment, D1 migration/write, secrets, DNS, Cloudflare resources, Access policy, Portal, VPS, or permissions were changed.

@@ -9,6 +9,7 @@ on:
     branches:
       - "feat/altare-email-oauth-auth-20261224"
       - "feat/altare-single-account-allowlist-20261224"
+      - "feat/altare-auth-csrf-rate-limit-atomic-verify-20261224"
     paths:
       - "altare-auth/**"
       - ".github/workflows/altare-auth-ci.yml"
@@ -29,6 +30,10 @@ jobs:
           node-version: 22
       - name: Install dependencies
         run: npm install
+      - name: Report dependency audit findings
+        run: |
+          npm audit --json > npm-audit.json || true
+          node -e 'const a=require("./npm-audit.json"); for (const [name, issue] of Object.entries(a.vulnerabilities || {})) console.log(`${name}: severity=${issue.severity}; direct=${issue.isDirect}; range=${issue.range}; fix=${JSON.stringify(issue.fixAvailable)}`);'
       - name: Typecheck Auth and Resource Server
         run: npm run check
       - name: Run available tests

@@ -7,6 +7,10 @@ type OAuthTestEnv = {
   TEST_MIGRATIONS: import("@cloudflare/vitest-plugin").D1Migration[];
   OAUTH_ISSUER: string;
   MCP_RESOURCE: string;
+  OAUTH_KV: KVNamespace;
+  AUTH_KV_PROBE_TEST: {
+    fetch(request: Request): Promise<Response>;
+  };
 };
 
 type AuthWorkerExports = {
@@ -48,6 +52,11 @@ function csrfFrom(html: string): string {
   const token = /name="csrf_token" value="([^"]+)"/.exec(html)?.[1];
   if (!token) throw new Error("Expected a CSRF token in the HTML response");
   return token;
+}
+
+async function sha256Hex(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
 function randomBase64Url(bytes = 32): string {
@@ -392,6 +401,117 @@ describe("Altare OAuth 2.1 Workerd integration", () => {
     expect((connectionsHtml.match(/name="grant_id"/g) ?? []).length).toBe(1);
   });
 
+
+  it("enforces the provider's 10-minute consent transaction TTL and rejects an expired handle", async () => {
+    const sessionCookie = await createOwnerSession();
+    const pkce = await pkcePair();
+    const authorization = await beginAuthorization(
+      sessionCookie,
+      "consent-expiry-state",
+      pkce.verifier,
+      pkce.challenge
+    );
+    expect(authorization.consentPage.status).toBe(200);
+
+    const consentHtml = await authorization.consentPage.text();
+    const handle = /name="handle" value="([^"]+)"/.exec(consentHtml)?.[1];
+    expect(handle).toBeTruthy();
+    const csrf = csrfFrom(consentHtml);
+    const consentCookies = cookiePairs(authorization.consentPage);
+    const transactionKey = `transaction:${await sha256Hex(handle!)}`;
+    const listed = await authEnv.OAUTH_KV.list({ prefix: "transaction:" });
+    const transaction = listed.keys.find(key => key.name === transactionKey);
+    expect(transaction).toBeDefined();
+    expect(transactionKey).not.toContain(handle!);
+
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    expect(transaction?.expiration).toBeGreaterThanOrEqual(nowSeconds + 590);
+    expect(transaction?.expiration).toBeLessThanOrEqual(nowSeconds + 610);
+
+    // Simulate KV's automatic TTL expiry without sleeping for ten minutes.
+    await authEnv.OAUTH_KV.delete(transactionKey);
+    const response = await authWorker.default.fetch(new Request(`${AUTH_ORIGIN}/authorize`, {
+      method: "POST",
+      redirect: "manual",
+      headers: {
+        origin: AUTH_ORIGIN,
+        "sec-fetch-site": "same-origin",
+        cookie: cookieHeader([sessionCookie], consentCookies),
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      body: new URLSearchParams([
+        ["csrf_token", csrf],
+        ["handle", handle!],
+        ["decision", "allow"],
+        ["scope", "mcp:read"],
+        ["scope", "mcp:write"]
+      ])
+    }));
+    expect(response.status).toBe(400);
+    expect(await response.text()).toContain("expired or was already used");
+  });
+
+  it("persists OAuth grant and token records across independent Worker isolates and observes revocation", async () => {
+    const sessionCookie = await createOwnerSession();
+    const pkce = await pkcePair();
+    const authorization = await beginAuthorization(
+      sessionCookie,
+      "kv-isolate-durability-state",
+      pkce.verifier,
+      pkce.challenge
+    );
+    expect(authorization.consentPage.status).toBe(200);
+
+    const consentHtml = await authorization.consentPage.text();
+    const approved = await approveConsent(sessionCookie, new Response(consentHtml, {
+      status: authorization.consentPage.status,
+      headers: authorization.consentPage.headers
+    }));
+    const code = approved.location.searchParams.get("code");
+    expect(code).toBeTruthy();
+
+    const tokenResponse = await exchangeAuthorizationCode(code!, pkce.verifier);
+    expect(tokenResponse.status).toBe(200);
+    const tokens = await tokenResponse.json() as { access_token: string };
+    expect((await authWorker.default.validateToken(MCP_RESOURCE, tokens.access_token))?.props?.email)
+      .toBe(AUTHORIZED_EMAIL);
+
+    const connections = await authWorker.default.fetch(new Request(`${AUTH_ORIGIN}/connections`, {
+      headers: { cookie: sessionCookie }
+    }));
+    expect(connections.status).toBe(200);
+    const connectionsHtml = await connections.text();
+    const grantId = /name="grant_id" value="([^"]+)"/.exec(connectionsHtml)?.[1];
+    expect(grantId).toBeTruthy();
+    const revokeCsrf = csrfFrom(connectionsHtml);
+
+    // This is a separate Workerd Worker isolate, not the Auth Worker's module cache.
+    // It shares only the local OAUTH_KV namespace and can read provider-managed records.
+    const probe = authEnv.AUTH_KV_PROBE_TEST;
+    const snapshot = await probe.fetch(new Request("https://kv-probe.test/"));
+    expect(snapshot.status).toBe(200);
+    const stored = await snapshot.json() as { grants: string[]; tokens: string[] };
+    expect(stored.grants.some(key => key.includes(grantId!))).toBe(true);
+    expect(stored.tokens.some(key => key.includes(grantId!))).toBe(true);
+
+    const revoke = await authWorker.default.fetch(new Request(`${AUTH_ORIGIN}/connections/revoke`, {
+      method: "POST",
+      redirect: "manual",
+      headers: {
+        origin: AUTH_ORIGIN,
+        "sec-fetch-site": "same-origin",
+        cookie: sessionCookie,
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      body: new URLSearchParams({ csrf_token: revokeCsrf, grant_id: grantId! })
+    }));
+    expect(revoke.status).toBe(303);
+
+    const afterRevoke = await probe.fetch(new Request("https://kv-probe.test/"));
+    const remaining = await afterRevoke.json() as { grants: string[]; tokens: string[] };
+    expect(remaining.grants.some(key => key.includes(grantId!))).toBe(false);
+    expect(remaining.tokens.some(key => key.includes(grantId!))).toBe(false);
+  });
 
   it("validates an OAuth access token through a real local Auth Worker Service Binding before MCP forwarding", async () => {
     const sessionCookie = await createOwnerSession();

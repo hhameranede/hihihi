@@ -10,8 +10,30 @@ export default defineConfig({
       remoteBindings: false,
       miniflare: {
         serviceBindings: {
-          AUTH_SERVER_TEST: "altare-auth-staging"
+          AUTH_SERVER_TEST: "altare-auth-staging",
+          AUTH_KV_PROBE_TEST: "altare-auth-kv-probe"
         },
+        workers: [
+          {
+            name: "altare-auth-kv-probe",
+            modules: true,
+            script: `export default {
+              async fetch(_request, env) {
+                const [grants, tokens] = await Promise.all([
+                  env.OAUTH_KV.list({ prefix: "grant:" }),
+                  env.OAUTH_KV.list({ prefix: "token:" })
+                ]);
+                return Response.json({
+                  grants: grants.keys.map((key) => key.name),
+                  tokens: tokens.keys.map((key) => key.name)
+                });
+              }
+            };`,
+            kvNamespaces: {
+              OAUTH_KV: "OAUTH_KV"
+            }
+          }
+        ],
         d1Databases: {
           AUTH_DB: "00000000-0000-0000-0000-000000000001"
         },

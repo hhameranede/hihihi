@@ -5,7 +5,9 @@
   "compatibility_date": "2026-12-24",
   "workers_dev": true,
   "vars": {
-    "MCP_ORIGIN": "https://mcp.movyza.sbs"
+    "MCP_ORIGIN": "https://mcp.movyza.sbs",
+    "RESOURCE_URL": "https://altare-mcp-resource-staging.example.workers.dev/mcp",
+    "AUTH_ISSUER": "https://altare-auth-staging.example.workers.dev"
   },
   "services": [
     {

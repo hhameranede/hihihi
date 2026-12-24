@@ -203,10 +203,12 @@ async function handleLogin(request: Request, env: Env) {
     const candidate = new URL(requestedReturn, request.url);
     if (candidate.origin === new URL(request.url).origin && candidate.pathname === "/authorize") destination = candidate;
   } catch {}
-  const response = Response.redirect(destination.toString(),303);
-  response.headers.append("set-cookie",setSessionCookie(session));
-  response.headers.set("cache-control","no-store");
-  return response;
+  const headers = new Headers({
+    location: destination.toString(),
+    "cache-control": "no-store"
+  });
+  headers.append("set-cookie", setSessionCookie(session));
+  return new Response(null, { status: 303, headers });
 }
 async function authorize(request: Request, env: Env) {
   const oauth = oauthServer(env).getOAuthApi(env);

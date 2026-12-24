@@ -298,6 +298,32 @@ export default class AltareAuth extends WorkerEntrypoint<Env> {
       return page("Sign in to Altare", `<p>Access is restricted to the authorized account.</p><form method="post">${csrfInput(csrf)}<input type="hidden" name="return_to" value="${escapeHtml(safeReturn)}"><label>Authorized email</label><input type="email" name="email" value="sameranede@gmail.com" required><label>Password</label><input type="password" name="password" required><button>Sign in</button></form><p><a href="/signup">Create account</a></p>`);
     }
     if (url.pathname === "/login" && request.method === "POST") return handleLogin(request,this.env);
+    if (url.pathname === "/connections" && request.method === "GET") {
+      const user = await currentUser(request, this.env);
+      if (!user) return Response.redirect(new URL("/login", request.url).toString(), 302);
+      const oauth = oauthServer(this.env).getOAuthApi(this.env);
+      const grants = await oauth.listUserGrants(user.id, {limit: 100});
+      const csrf = await issueCsrfToken(this.env, "revoke-grant");
+      const items = grants.items.map(grant => {
+        const resource = Array.isArray(grant.resource) ? grant.resource.join(", ") : (grant.resource ?? "Legacy resource");
+        const created = new Date(grant.createdAt * 1000).toISOString();
+        return `<li><p><strong>${escapeHtml(grant.metadata?.clientName ?? grant.clientId)}</strong></p><p>Scopes: ${escapeHtml(grant.scope.join(", "))}</p><p>Resource: ${escapeHtml(resource)}</p><p>Created: ${escapeHtml(created)}</p><form method="post" action="/connections/revoke">${csrfInput(csrf)}<input type="hidden" name="grant_id" value="${escapeHtml(grant.id)}"><button>Revoke access</button></form></li>`;
+      }).join("");
+      return page("Connected MCP clients", grants.items.length
+        ? `<p>Review and revoke applications that have access to your account.</p><ul>${items}</ul>`
+        : "<p>No active OAuth connections.</p>");
+    }
+    if (url.pathname === "/connections/revoke" && request.method === "POST") {
+      if (!sameOrigin(request)) return json({error:"origin_rejected"},403);
+      const user = await currentUser(request, this.env);
+      if (!user) return Response.redirect(new URL("/login", request.url).toString(), 302);
+      const data = await request.formData();
+      if (!await consumeCsrfToken(this.env, data.get("csrf_token"), "revoke-grant")) return json({error:"csrf_rejected"},403);
+      const grantId = String(data.get("grant_id") ?? "");
+      if (!grantId || grantId.length > 256) return new Response("Invalid grant",{status:400});
+      await oauthServer(this.env).getOAuthApi(this.env).revokeGrant(grantId, user.id);
+      return Response.redirect(new URL("/connections", request.url).toString(),303);
+    }
     if (url.pathname === "/logout" && request.method === "GET") {
       const user = await currentUser(request, this.env);
       if (!user) return Response.redirect(new URL("/login", request.url).toString(), 302);

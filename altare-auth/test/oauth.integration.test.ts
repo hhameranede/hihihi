@@ -432,7 +432,6 @@ describe("Altare OAuth 2.1 Workerd integration", () => {
       }, ctx: ExecutionContext): Promise<Response>;
     };
     const resourceWorker = resourceServer.default as unknown as ResourceWorker;
-    const resourceUrl = new URL(MCP_RESOURCE);
     const authService = (authEnv as OAuthTestEnv & {
       AUTH_SERVER_TEST: AuthServiceBinding;
     }).AUTH_SERVER_TEST;
@@ -460,7 +459,7 @@ describe("Altare OAuth 2.1 Workerd integration", () => {
     expect(upstreamFetch).toHaveBeenCalledTimes(1);
 
     const [upstreamInput, upstreamInit] = upstreamFetch.mock.calls[0] as unknown as [URL, RequestInit];
-    expect(upstreamInput.toString()).toBe(`${resourceUrl.origin === "https://altare-mcp-resource-staging.example.workers.dev" ? "https://mcp-upstream.test" : "https://mcp-upstream.test"}/mcp`);
+    expect(upstreamInput.toString()).toBe("https://mcp-upstream.test/mcp");
     const forwardedHeaders = new Headers(upstreamInit.headers);
     expect(forwardedHeaders.get("authorization")).toBeNull();
     expect(forwardedHeaders.get("CF-Access-Client-Id")).toBe("local-service-binding-test-id");

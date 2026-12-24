@@ -14,7 +14,8 @@ This is an isolated implementation area. It does **not** replace the current Alt
 - Single-use, hashed email-verification tokens with a 24-hour expiry.
 - OAuth 2.1 authorization using Cloudflare's `@cloudflare/workers-oauth-provider`.
 - Authorization Code + PKCE, resource indication, client metadata validation, token/revocation/discovery endpoints supplied by the OAuth library.
-- User consent before issuing a token; `mcp:read` and `mcp:write` scopes.
+- Provider-managed OAuth consent handles bound to the initiating browser, plus optional 30-day remembered consent when `CONSENT_SECRET` is provisioned; `mcp:read` and `mcp:write` scopes.
+- OAuth grants and token lifecycle stored by the provider in `OAUTH_KV`; the standard revocation endpoint is provider-managed, and `/connections` lists the signed-in user's grants with a CSRF-protected revoke action.
 
 ## Important architecture boundary
 
@@ -28,7 +29,7 @@ The initial deployment is intentionally owner-only. `altare-auth/src/policy.ts` 
 
 1. Create a dedicated staging D1 database and KV namespace. Never reuse Production resources.
 2. Set the D1 and KV IDs in `wrangler.jsonc`; apply `migrations/0001_auth.sql` and `migrations/0002_csrf_and_rate_limits.sql` in order.
-3. Add the Worker secret `RESEND_API_KEY` using a dedicated Resend key with sending-only scope.
+3. Add the Worker secret `RESEND_API_KEY` using a dedicated Resend key with sending-only scope. Optionally add `CONSENT_SECRET` (at least 32 random characters) to enable browser-bound remembered consent.
 4. Configure `RESEND_FROM` to a sender on a verified domain owned for Altare. The current placeholder is intentionally non-sendable.
 5. Set `OAUTH_ISSUER` to the final HTTPS staging origin and `MCP_RESOURCE` to the exact MCP resource URI.
 6. Install dependencies, run typecheck/tests, and deploy only to an isolated staging Worker after explicit approval.
@@ -38,7 +39,7 @@ The initial deployment is intentionally owner-only. `altare-auth/src/policy.ts` 
 
 - Review CSRF token lifecycle, expiry, and D1 storage behavior in Workerd integration tests.
 - Review rate-limit behavior under concurrent load and add periodic cleanup for expired buckets; add abuse controls, password reset, email resend, account deletion, session management, and security event audit.
-- Add durable OAuth consent persistence/revocation UX and review scopes against each MCP tool's read/write impact.
+- Add Workerd integration coverage for provider consent handles, remembered-consent cookies, KV grant persistence, standard token revocation, and `/connections` grant revocation. Review scopes against each MCP tool's read/write impact.
 - Verify the conditional verification-token claim under concurrent Workerd/D1 requests.
 - Add unit and workerd end-to-end tests for registration, verification, session expiry, OAuth discovery, PKCE, consent, token validation, revocation, and cross-resource rejection.
 - Set a dedicated sender domain and confirm Resend domain ownership.

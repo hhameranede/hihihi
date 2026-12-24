@@ -1,5 +1,6 @@
 import { AuthorizationError, OAuthAuthorizationServer, type AuthRequest } from "@cloudflare/workers-oauth-provider";
 import { WorkerEntrypoint } from "cloudflare:workers";
+import { isAllowedMcpEmail } from "./policy";
 
 interface Env {
   AUTH_DB: D1Database;
@@ -61,7 +62,7 @@ async function currentUser(request: Request, env: Env) {
   const row = await env.AUTH_DB.prepare(
     "SELECT u.id, u.email, u.email_verified_at FROM auth_sessions s JOIN users u ON u.id=s.user_id WHERE s.id_hash=? AND s.expires_at>?"
   ).bind(await sha256(token), new Date().toISOString()).first<{id:string;email:string;email_verified_at:string|null}>();
-  return row?.email_verified_at ? row : null;
+  return row?.email_verified_at && isAllowedMcpEmail(row.email) ? row : null;
 }
 async function sendVerification(env: Env, email: string, token: string) {
   const verifyUrl = `${env.OAUTH_ISSUER}/verify?token=${encodeURIComponent(token)}`;
@@ -99,6 +100,7 @@ async function handleSignup(request: Request, env: Env) {
   const data = await request.formData();
   const email = String(data.get("email") ?? "").trim().toLowerCase();
   const password = String(data.get("password") ?? "");
+  if (!isAllowedMcpEmail(email)) return formError("Altare MCP registration is restricted to the authorized account.");
   if (!validEmail(email) || password.length < 12 || password.length > 256) return formError("Use a valid email and a password between 12 and 256 characters.");
   const id = crypto.randomUUID(), salt = randomToken(16), now = new Date().toISOString();
   try {
@@ -129,6 +131,7 @@ async function handleLogin(request: Request, env: Env) {
   const data = await request.formData();
   const email = String(data.get("email") ?? "").trim().toLowerCase();
   const password = String(data.get("password") ?? "");
+  if (!isAllowedMcpEmail(email)) return formError("Email or password is incorrect.");
   const user = await env.AUTH_DB.prepare("SELECT id,password_hash,password_salt,email_verified_at FROM users WHERE email=?").bind(email).first<{id:string;password_hash:string;password_salt:string;email_verified_at:string|null}>();
   const actual = user ? await passwordHash(password,user.password_salt) : await passwordHash(password || "invalid-password", "constant-dummy-salt");
   if (!user || actual !== user.password_hash) return formError("Email or password is incorrect.");

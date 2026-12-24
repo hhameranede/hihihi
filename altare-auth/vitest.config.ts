@@ -10,8 +10,29 @@ export default defineConfig({
       remoteBindings: false,
       miniflare: {
         serviceBindings: {
-          AUTH_SERVER_TEST: "altare-auth-staging"
+          AUTH_SERVER_TEST: "altare-auth-staging",
+          AUTH_SERVER_RESTART_TEST: "altare-auth-restart-probe"
         },
+        workers: [
+          {
+            name: "altare-auth-restart-probe",
+            scriptPath: "./src/index.ts",
+            modules: true,
+            d1Databases: {
+              AUTH_DB: "00000000-0000-0000-0000-000000000001"
+            },
+            kvNamespaces: {
+              OAUTH_KV: "OAUTH_KV"
+            },
+            bindings: {
+              OAUTH_ISSUER: "https://auth.test",
+              MCP_RESOURCE: "https://altare-mcp-resource-staging.example.workers.dev/mcp",
+              RESEND_API_KEY: "test-resend-key",
+              RESEND_FROM: "Altare Test <auth@test.invalid>",
+              CONSENT_SECRET: "integration-test-consent-secret-at-least-32-chars"
+            }
+          }
+        ],
         d1Databases: {
           AUTH_DB: "00000000-0000-0000-0000-000000000001"
         },

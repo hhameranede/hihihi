@@ -46,4 +46,4 @@ The initial deployment is intentionally owner-only. `altare-auth/src/policy.ts` 
 
 ## Status
 
-**Source scaffold only — not typechecked, tested, or deployed.** The resource-server adapter is included but not yet connected to a deployed staging Auth Worker or MCP origin. No secrets, DNS, Cloudflare resources, Access policy, or Production state are changed by this branch.
+**Source scaffold with partial hardening — exact-head CI run #51581573712 passed on the previous security-hardening head (TypeScript + 14 unit tests).** CSRF, request-origin checks, signup/login rate limits, and conditional verification-token claiming are implemented in source, but still require Workerd/D1 integration and concurrency tests. The resource-server adapter is not connected to a deployed staging Auth Worker or MCP origin. No migrations have been applied and no secrets, DNS, Cloudflare resources, Access policy, or Production state are changed by this branch.

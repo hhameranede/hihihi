@@ -9,13 +9,16 @@ export default defineConfig({
       wrangler: { configPath: "./wrangler.jsonc" },
       remoteBindings: false,
       miniflare: {
+        serviceBindings: {
+          AUTH_SERVER_TEST: "altare-auth-staging"
+        },
         d1Databases: {
           AUTH_DB: "00000000-0000-0000-0000-000000000001"
         },
         kvNamespaces: ["OAUTH_KV"],
         bindings: {
           OAUTH_ISSUER: "https://auth.test",
-          MCP_RESOURCE: "https://mcp.test/mcp",
+          MCP_RESOURCE: "https://altare-mcp-resource-staging.example.workers.dev/mcp",
           RESEND_API_KEY: "test-resend-key",
           RESEND_FROM: "Altare Test <auth@test.invalid>",
           CONSENT_SECRET: "integration-test-consent-secret-at-least-32-chars",

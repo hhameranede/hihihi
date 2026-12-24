@@ -392,4 +392,83 @@ describe("Altare OAuth 2.1 Workerd integration", () => {
     expect((connectionsHtml.match(/name="grant_id"/g) ?? []).length).toBe(1);
   });
 
+
+  it("validates an OAuth access token through a real local Auth Worker Service Binding before MCP forwarding", async () => {
+    const sessionCookie = await createOwnerSession();
+    const pkce = await pkcePair();
+    const authorization = await beginAuthorization(
+      sessionCookie,
+      "service-binding-e2e-state",
+      pkce.verifier,
+      pkce.challenge
+    );
+    expect(authorization.consentPage.status).toBe(200);
+
+    const consentHtml = await authorization.consentPage.text();
+    const approved = await approveConsent(sessionCookie, new Response(consentHtml, {
+      status: authorization.consentPage.status,
+      headers: authorization.consentPage.headers
+    }));
+    const code = approved.location.searchParams.get("code");
+    expect(code).toBeTruthy();
+
+    const tokenResponse = await exchangeAuthorizationCode(code!, pkce.verifier);
+    expect(tokenResponse.status).toBe(200);
+    const tokens = await tokenResponse.json() as { access_token: string; scope: string };
+
+    const upstreamFetch = vi.mocked(globalThis.fetch);
+    upstreamFetch.mockClear();
+    upstreamFetch.mockResolvedValue(new Response("service-binding-upstream-accepted", { status: 202 }));
+
+    const resourceServer = await import("../resource-server/src/index");
+    type AuthServiceBinding = {
+      validateToken(resource: string, token: string): Promise<{
+        props?: { userId?: string; email?: string };
+        scope?: string[];
+        audience?: string;
+      } | null>;
+    };
+    type ResourceWorker = {
+      fetch(request: Request, env: {
+        AUTH_SERVER: AuthServiceBinding;
+        MCP_ORIGIN: string;
+        CF_ACCESS_CLIENT_ID: string;
+        CF_ACCESS_CLIENT_SECRET: string;
+      }, ctx: ExecutionContext): Promise<Response>;
+    };
+    const resourceWorker = resourceServer.default as unknown as ResourceWorker;
+    const authService = (authEnv as OAuthTestEnv & {
+      AUTH_SERVER_TEST: AuthServiceBinding;
+    }).AUTH_SERVER_TEST;
+
+    const response = await resourceWorker.fetch(
+      new Request(MCP_RESOURCE, {
+        method: "GET",
+        headers: { authorization: `Bearer ${tokens.access_token}` }
+      }),
+      {
+        AUTH_SERVER: authService,
+        MCP_ORIGIN: "https://mcp-upstream.test",
+        CF_ACCESS_CLIENT_ID: "local-service-binding-test-id",
+        CF_ACCESS_CLIENT_SECRET: "local-service-binding-test-secret"
+      },
+      {
+        waitUntil: () => undefined,
+        passThroughOnException: () => undefined
+      } as unknown as ExecutionContext
+    );
+
+    expect(response.status).toBe(202);
+    expect(await response.text()).toBe("service-binding-upstream-accepted");
+    expect(tokens.scope).toContain("mcp:read");
+    expect(upstreamFetch).toHaveBeenCalledTimes(1);
+
+    const [upstreamInput, upstreamInit] = upstreamFetch.mock.calls[0] as unknown as [URL, RequestInit];
+    expect(upstreamInput.toString()).toBe("https://mcp-upstream.test/mcp");
+    const forwardedHeaders = new Headers(upstreamInit.headers);
+    expect(forwardedHeaders.get("authorization")).toBeNull();
+    expect(forwardedHeaders.get("CF-Access-Client-Id")).toBe("local-service-binding-test-id");
+    expect(forwardedHeaders.get("CF-Access-Client-Secret")).toBe("local-service-binding-test-secret");
+  });
+
 });

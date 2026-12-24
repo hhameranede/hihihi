@@ -14,7 +14,7 @@ This is an isolated implementation area. It does **not** replace the current Alt
 
 ## Important architecture boundary
 
-An authorization server alone does not protect the MCP endpoint. The MCP resource server must also use `OAuthResourceServer` and validate each bearer token through the auth Worker Service Binding. The current Altare proxy still uses its existing Portal/Access bearer path. This branch deliberately does not change that live path. A separate reviewed integration is required before OAuth tokens can authenticate against the actual MCP endpoint.
+An authorization server alone does not protect the MCP endpoint. This branch now includes a separate `resource-server/` Worker using `OAuthResourceServer`; it validates tokens through the Auth Worker Service Binding, applies a conservative `mcp:write` requirement to non-GET/HEAD requests, then forwards to the existing MCP origin using Cloudflare Access service-token headers. It does not change the live proxy. The staging resource URL and issuer are placeholders and must be changed to the exact deployed Worker URLs. Tool-level read/write mapping remains necessary because MCP tool calls use POST for both reads and writes.
 
 ## Staging setup (not performed)
 
@@ -24,11 +24,11 @@ An authorization server alone does not protect the MCP endpoint. The MCP resourc
 4. Configure `RESEND_FROM` to a sender on a verified domain owned for Altare. The current placeholder is intentionally non-sendable.
 5. Set `OAUTH_ISSUER` to the final HTTPS staging origin and `MCP_RESOURCE` to the exact MCP resource URI.
 6. Install dependencies, run typecheck/tests, and deploy only to an isolated staging Worker after explicit approval.
-7. Configure the MCP resource Worker to validate tokens using the Auth Worker Service Binding. Do not remove the existing Access service-token protection during migration.
+7. Set `RESOURCE_URL` and `AUTH_ISSUER` in `resource-server/wrangler.jsonc` to the exact HTTPS Worker URLs; ensure these match the auth Worker `MCP_RESOURCE` and `OAUTH_ISSUER` values byte-for-byte. Bind `AUTH_SERVER` to `altare-auth-staging` and set `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET` as resource Worker secrets using a dedicated staging Access service token. Do not reuse or remove the existing Production token/policy.
 
 ## Security review items before any deployment
 
-- Add CSRF protection (synchronizer token) to signup, login, logout, and consent forms.
+- Add CSRF protection (synchronizer token) to signup, login, logout, and consent forms. This is a release blocker; same-origin checking alone is not sufficient.
 - Add login/signup rate limiting, abuse controls, password reset, email resend, account deletion, session management, and security event audit.
 - Add durable OAuth consent persistence/revocation UX and review scopes against each MCP tool's read/write impact.
 - Review D1 batch atomicity and concurrent verification-token consumption.
@@ -38,4 +38,4 @@ An authorization server alone does not protect the MCP endpoint. The MCP resourc
 
 ## Status
 
-**Source scaffold only — not typechecked, tested, deployed, or connected to the MCP resource server.** No secrets, DNS, Cloudflare resources, Access policy, or Production state are changed by this branch.
+**Source scaffold only — not typechecked, tested, or deployed.** The resource-server adapter is included but not yet connected to a deployed staging Auth Worker or MCP origin. No secrets, DNS, Cloudflare resources, Access policy, or Production state are changed by this branch.

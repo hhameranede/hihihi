@@ -10,6 +10,7 @@ interface Env {
   MCP_RESOURCE: string;
   RESEND_API_KEY: string;
   RESEND_FROM: string;
+  CONSENT_SECRET?: string;
 }
 
 const SCOPES = ["mcp:read", "mcp:write"];
@@ -209,37 +210,74 @@ async function handleLogin(request: Request, env: Env) {
 }
 async function authorize(request: Request, env: Env) {
   const oauth = oauthServer(env).getOAuthApi(env);
-  let authRequest: AuthRequest;
-  try {
-    authRequest = await oauth.parseAuthRequest(new Request(new URL(request.url), { method:"GET", headers: request.headers }));
-  } catch (error) {
-    if (error instanceof AuthorizationError) return error.redirectTo ? Response.redirect(error.redirectTo.toString(),302) : new Response(error.description,{status:400});
-    throw error;
-  }
   const user = await currentUser(request,env);
   if (!user) {
     const returnTo = encodeURIComponent(new URL(request.url).pathname + new URL(request.url).search);
     return Response.redirect(new URL(`/login?return_to=${returnTo}`,request.url).toString(),302);
   }
-  const client = await oauth.lookupClient(authRequest.clientId);
-  if (!client) return new Response("Unknown OAuth client",{status:400});
+  const remember = env.CONSENT_SECRET && env.CONSENT_SECRET.length >= 32
+    ? { secret: env.CONSENT_SECRET, subject: user.id }
+    : undefined;
+
   if (request.method === "GET") {
-    const hidden = [...new URL(request.url).searchParams].map(([k,v]) => `<input type="hidden" name="${escapeHtml(k)}" value="${escapeHtml(v)}">`).join("");
+    let authRequest: AuthRequest;
+    try {
+      authRequest = await oauth.parseAuthRequest(request);
+    } catch (error) {
+      if (error instanceof AuthorizationError) return error.redirectTo ? Response.redirect(error.redirectTo.toString(),302) : new Response(error.description,{status:400});
+      throw error;
+    }
+    const client = await oauth.lookupClient(authRequest.clientId);
+    if (!client) return new Response("Unknown OAuth client",{status:400});
+
+    if (remember && await oauth.isConsentRemembered(request, authRequest, remember)) {
+      const { redirectTo } = await oauth.completeAuthorization({
+        request: authRequest,
+        userId: user.id,
+        metadata: { clientName: client.clientName },
+        scope: authRequest.scope.filter(scope => SCOPES.includes(scope)),
+        props: { userId: user.id, email: user.email }
+      });
+      return Response.redirect(redirectTo.toString(),302);
+    }
+
+    const consent = await oauth.beginConsent(authRequest);
     const csrf = await issueCsrfToken(env, "authorize");
-    return page("Authorize Altare", `<p><strong>${escapeHtml(client.clientName ?? authRequest.clientId)}</strong> requests access to your Altare MCP account.</p><p>Permissions: ${escapeHtml(authRequest.scope.join(", "))}</p><form method="post" action="/authorize?${escapeHtml(new URL(request.url).searchParams.toString())}">${hidden}${csrfInput(csrf)}<button name="decision" value="allow">Allow</button><button name="decision" value="deny">Deny</button></form>`);
+    const scopeInputs = authRequest.scope
+      .filter(scope => SCOPES.includes(scope))
+      .map(scope => `<input type="hidden" name="scope" value="${escapeHtml(scope)}">`)
+      .join("");
+    const response = page("Authorize Altare", `<p><strong>${escapeHtml(client.clientName ?? authRequest.clientId)}</strong> requests access to your Altare MCP account.</p><p>Permissions: ${escapeHtml(authRequest.scope.join(", "))}</p><form method="post">${csrfInput(csrf)}<input type="hidden" name="handle" value="${escapeHtml(consent.handle)}">${scopeInputs}<button name="decision" value="allow">Allow</button><button name="decision" value="deny">Deny</button></form>`);
+    for (const [key, value] of consent.headers) response.headers.append(key, value);
+    return response;
   }
+
+  if (request.method !== "POST") return new Response("Method not allowed",{status:405,headers:{allow:"GET, POST"}});
   if (!sameOrigin(request)) return json({error:"origin_rejected"},403);
   const data = await request.formData();
   if (!await consumeCsrfToken(env, data.get("csrf_token"), "authorize")) return json({error:"csrf_rejected"},403);
-  if (data.get("decision") !== "allow") return new Response("Authorization denied",{status:403});
+  const handle = String(data.get("handle") ?? "");
+  if (!handle || handle.length > 256) return new Response("Invalid consent session",{status:400});
+
+  if (data.get("decision") !== "allow") {
+    const denied = await oauth.denyConsent(request, handle);
+    return new Response(null,{status:302,headers:denied.headers});
+  }
+
+  const approved = await oauth.approveConsent(request, handle, {
+    scope: data.getAll("scope").map(String).filter(scope => SCOPES.includes(scope)),
+    ...(remember ? { remember } : {})
+  });
   const { redirectTo } = await oauth.completeAuthorization({
-    request: authRequest,
+    request: approved.request,
     userId: user.id,
-    metadata: { clientName: client.clientName },
-    scope: authRequest.scope.filter(scope => SCOPES.includes(scope)),
+    metadata: {},
+    scope: approved.request.scope.filter(scope => SCOPES.includes(scope)),
     props: { userId: user.id, email: user.email }
   });
-  return Response.redirect(redirectTo.toString(),302);
+  const headers = new Headers(approved.headers);
+  headers.set("Location", redirectTo.toString());
+  return new Response(null,{status:302,headers});
 }
 
 export default class AltareAuth extends WorkerEntrypoint<Env> {
